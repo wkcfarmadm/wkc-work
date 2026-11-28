@@ -67,7 +67,7 @@
         '<div class="keypad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '⌫'].map(function (k) { return '<button class="btn" data-k="' + k + '">' + k + '</button>'; }).join('') + '</div>' +
         (first ? '' : '<label class="check" style="justify-content:center;margin:10px auto;max-width:360px"><input type="checkbox" id="remember"' + (recall('wkc_qr_remember') === '1' ? ' checked' : '') + '> Remember on this device</label>') +
         '<button class="btn btn-primary btn-xl" id="go" style="max-width:360px;margin:10px auto">' + (first ? (step === 1 ? 'Next' : 'Save passcode') : 'Open') + '</button>' +
-        '<p><a class="muted" href="../admin/">Strawberry admin (old system)</a></p></div>';
+        '</div>';
       app.querySelectorAll('[data-k]').forEach(function (b) {
         b.onclick = function () {
           var k = b.getAttribute('data-k');
@@ -221,7 +221,8 @@
   function qrText(t) {
     var p = plotOf(t.plot_id) || {};
     var safe = function (s) { return String(s).replace(/\|/g, '/').replace(/[^\x20-\x7E]/g, '?'); };
-    return 'WKCF|T|' + t.id + '|' + safe(p.name) + '|' + safe(t.name);
+    // Plots copied from the old strawberry system keep the old QR format, so stickers already printed stay the same.
+    return (p.qr_prefix === 'WKC' ? 'WKC' : 'WKCF') + '|T|' + t.id + '|' + safe(p.name) + '|' + safe(t.name);
   }
   function qrSvg(text) {
     var m = window.WKCQR(text), n = m.length, q = 4, size = n + q * 2, d = '';
@@ -309,8 +310,7 @@
       '<label>New passcode again<input id="n2" type="password" inputmode="numeric"></label></div>' +
       '<button class="btn btn-primary btn-small" id="chg">Change passcode</button></div>' +
       '<div class="card"><div class="card-title">This device</div><p class="muted">"Lock" asks for the passcode again on this device.</p>' +
-      '<button class="btn btn-light btn-small" id="lk">🔒 Lock</button></div>' +
-      '<p><a href="../admin/">Strawberry admin (old system) →</a></p>');
+      '<button class="btn btn-light btn-small" id="lk">🔒 Lock</button></div>');
     document.getElementById('chg').onclick = function () {
       var o = document.getElementById('o').value, a = document.getElementById('n1').value, b = document.getElementById('n2').value;
       if (!/^[0-9]{4,12}$/.test(a)) return toast('New passcode must be 4–12 digits');
