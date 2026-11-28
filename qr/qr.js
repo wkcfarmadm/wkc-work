@@ -7,7 +7,7 @@
   var app = document.getElementById('app');
   var code = null;                    // passcode in memory while unlocked
   var plots = [], tables = [];
-  var tab = 'plots', openPlotId = null, qrPlotId = null;
+  var tab = 'plots', openAreaId = null, openPlotId = null, qrAreaId = null, qrPlotId = null;
 
   /* ---------- helpers ---------- */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -26,6 +26,12 @@
   function plotOf(id) { return plots.find(function (p) { return p.id === id; }); }
   function tablesOf(pid) { return tables.filter(function (t) { return t.plot_id === pid; }).sort(natural); }
   function plotTotal(pid) { return tablesOf(pid).filter(function (t) { return t.active; }).reduce(function (s, t) { return s + (Number(t.capacity) || 0); }, 0); }
+  // Areas = top level (A1, B4 …). Plots = inside an area (A1 GC, B4-1 …). Tables belong to plots.
+  function areas() { return plots.filter(function (p) { return !p.parent_id; }).sort(natural); }
+  function subsOf(aid) { return plots.filter(function (p) { return p.parent_id === aid; }).sort(natural); }
+  function areaTotal(aid) { return subsOf(aid).filter(function (p) { return p.active; }).reduce(function (s, p) { return s + plotTotal(p.id); }, 0) + plotTotal(aid); }
+  function areaTables(aid) { return subsOf(aid).reduce(function (s, p) { return s + tablesOf(p.id).length; }, 0) + tablesOf(aid).length; }
+  function nextSort(list) { return list.reduce(function (m, x) { return Math.max(m, x.sort || 0); }, 0) + 1; }
   function draw(html) { var y = window.scrollY; app.innerHTML = html; window.scrollTo(0, y); }
 
   function rpc(fn, args) {
@@ -40,8 +46,13 @@
       if (j.error) { if (j.error === 'wrong' || j.error === 'locked') { lock(); } throw new Error(errText(j.error)); }
       (plotRows || []).forEach(function (r) {
         var i = plots.findIndex(function (p) { return p.id === r.id; });
-        if (r.delete) { if (i >= 0) plots.splice(i, 1); tables = tables.filter(function (t) { return t.plot_id !== r.id; }); }
-        else if (i >= 0) plots[i] = Object.assign({}, plots[i], r); else plots.push(r);
+        if (r.delete) {
+          var gone = [r.id].concat(plots.filter(function (p) { return p.parent_id === r.id; }).map(function (p) { return p.id; }));
+          plots = plots.filter(function (p) { return gone.indexOf(p.id) < 0; });
+          tables = tables.filter(function (t) { return gone.indexOf(t.plot_id) < 0; });
+          return;
+        }
+        if (i >= 0) plots[i] = Object.assign({}, plots[i], r); else plots.push(r);
       });
       (tableRows || []).forEach(function (r) {
         var i = tables.findIndex(function (t) { return t.id === r.id; });
@@ -118,40 +129,86 @@
     return '<div class="tabs">' + TABS.map(function (t) { return '<button class="tab' + (tab === t[0] ? ' active' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
   }
   function wireTabs() {
-    app.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-tab'); openPlotId = null; render(); window.scrollTo(0, 0); }; });
+    app.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-tab'); openAreaId = null; openPlotId = null; render(); window.scrollTo(0, 0); }; });
   }
   function render() {
     if (!code) return screenLock();
-    ({ plots: openPlotId ? viewPlot : viewPlots, qr: viewQR, summary: viewSummary, settings: viewSettings })[tab]();
+    ({ plots: openPlotId ? viewPlot : (openAreaId ? viewArea : viewAreas), qr: viewQR, summary: viewSummary, settings: viewSettings })[tab]();
     wireTabs();
   }
 
-  function viewPlots() {
-    var list = plots.slice().sort(natural);
+  function card(id, name, line1, line2, active, attr) {
+    return '<button class="plot-card' + (active ? '' : ' off') + '" ' + attr + '="' + id + '"><b>' + esc(name) + '</b>' + line1 +
+      '<br><span class="muted">' + line2 + '</span>' + (active ? '' : '<br><span class="muted">hidden</span>') + '</button>';
+  }
+  function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
+
+  function viewAreas() {
     draw(head() +
-      '<p class="muted">Tap a plot to add tables and set how many plants each table can hold. The plot total is added up automatically.</p>' +
-      '<div class="plot-grid">' + list.map(function (p) {
-        var n = tablesOf(p.id).length;
-        return '<button class="plot-card' + (p.active ? '' : ' off') + '" data-p="' + p.id + '"><b>' + esc(p.name) + '</b>' +
-          n + ' table' + (n === 1 ? '' : 's') + '<br><span class="muted">' + num(plotTotal(p.id)) + ' plants</span>' + (p.active ? '' : '<br><span class="muted">inactive</span>') + '</button>';
+      '<p class="muted">Tap an area to see its plots.</p>' +
+      '<div class="plot-grid">' + areas().map(function (a) {
+        return card(a.id, a.name, plural(subsOf(a.id).length, 'plot'), num(areaTotal(a.id)) + ' plants', a.active, 'data-a');
       }).join('') + '</div>' +
-      '<div class="card"><div class="card-title">Add a plot</div><div class="add-row"><input id="np" placeholder="e.g. C6"><button class="btn btn-primary btn-small" id="addp">+ Add</button></div></div>');
+      '<div class="card"><div class="card-title">Add an area</div><div class="add-row"><input id="na" placeholder="e.g. C6"><button class="btn btn-primary btn-small" id="adda">+ Add area</button></div></div>');
+    app.querySelectorAll('[data-a]').forEach(function (b) { b.onclick = function () { openAreaId = b.getAttribute('data-a'); render(); window.scrollTo(0, 0); }; });
+    document.getElementById('adda').onclick = function () {
+      var n = document.getElementById('na').value.trim();
+      if (!n) return toast('Type the area name');
+      if (plots.some(function (p) { return p.name.toLowerCase() === n.toLowerCase(); })) return toast('That name is already used');
+      saveThen([{ id: uid(), name: n, sort: nextSort(areas()), active: true, parent_id: null }], [], 'Area added');
+    };
+  }
+
+  function viewArea() {
+    var a = plotOf(openAreaId);
+    if (!a) { openAreaId = null; return viewAreas(); }
+    var subs = subsOf(a.id);
+    draw(head() +
+      '<button class="btn btn-light btn-small" id="back">← All areas</button>' +
+      '<div class="stat-grid"><div class="stat">Area<b>' + esc(a.name) + '</b></div><div class="stat">Plots<b>' + subs.length + '</b></div>' +
+      '<div class="stat">Tables<b>' + areaTables(a.id) + '</b></div><div class="stat">Plants (total)<b>' + num(areaTotal(a.id)) + '</b></div></div>' +
+      '<h2>Plots in ' + esc(a.name) + '</h2>' +
+      (subs.length ? '<div class="plot-grid">' + subs.map(function (p) {
+        return card(p.id, p.name, plural(tablesOf(p.id).length, 'table'), num(plotTotal(p.id)) + ' plants', p.active, 'data-p');
+      }).join('') + '</div>' : '<p class="empty">No plots yet. Add one below (e.g. ' + esc(a.name) + ' GC, ' + esc(a.name) + ' RC).</p>') +
+      '<div class="card"><div class="card-title">Add a plot to ' + esc(a.name) + '</div><div class="add-row">' +
+      '<input id="np" value="' + esc(a.name) + ' "><button class="btn btn-primary btn-small" id="addp">+ Add plot</button></div>' +
+      '<p class="muted">The name is printed on the stickers, e.g. "' + esc(a.name) + ' GC".</p></div>' +
+      '<div class="card"><div class="card-title">Area settings</div><div class="add-row"><input id="an" value="' + esc(a.name) + '"><button class="btn btn-secondary btn-small" id="ren">Rename area</button></div>' +
+      '<button class="btn btn-light btn-small" id="tog">' + (a.active ? 'Hide this area' : 'Show this area again') + '</button>' +
+      '<button class="btn btn-light btn-small" id="del">🗑 Delete area</button></div>');
+    document.getElementById('back').onclick = function () { openAreaId = null; render(); };
     app.querySelectorAll('[data-p]').forEach(function (b) { b.onclick = function () { openPlotId = b.getAttribute('data-p'); render(); window.scrollTo(0, 0); }; });
     document.getElementById('addp').onclick = function () {
       var n = document.getElementById('np').value.trim();
-      if (!n) return toast('Type the plot name');
-      if (plots.some(function (p) { return p.name.toLowerCase() === n.toLowerCase(); })) return toast('That plot already exists');
-      saveThen([{ id: uid(), name: n, sort: plots.reduce(function (m, p) { return Math.max(m, p.sort || 0); }, 0) + 1, active: true }], [], 'Plot added');
+      if (!n || n === a.name) return toast('Type the plot name, e.g. ' + a.name + ' GC');
+      if (plots.some(function (p) { return p.name.toLowerCase() === n.toLowerCase(); })) return toast('That name is already used');
+      saveThen([{ id: uid(), name: n, sort: nextSort(subs), active: true, parent_id: a.id }], [], 'Plot added');
+    };
+    document.getElementById('ren').onclick = function () {
+      var n = document.getElementById('an').value.trim();
+      if (!n) return toast('Name cannot be empty');
+      if (plots.some(function (x) { return x.id !== a.id && x.name.toLowerCase() === n.toLowerCase(); })) return toast('That name is already used');
+      saveThen([Object.assign({}, a, { name: n })], [], 'Renamed');
+    };
+    document.getElementById('tog').onclick = function () { saveThen([Object.assign({}, a, { active: !a.active })], [], 'Saved'); };
+    document.getElementById('del').onclick = function () {
+      var nt = areaTables(a.id);
+      if (!confirm('Delete area ' + a.name + '?\n\nThis also deletes its ' + subs.length + ' plots and ' + nt + ' tables. This cannot be undone.')) return;
+      if (nt && prompt('Type DELETE to confirm deleting ' + nt + ' tables') !== 'DELETE') return toast('Not deleted');
+      openAreaId = null;
+      saveThen([{ id: a.id, delete: true }], [], 'Deleted ' + a.name);
     };
   }
 
   function viewPlot() {
     var p = plotOf(openPlotId);
-    if (!p) { openPlotId = null; return viewPlots(); }
+    if (!p) { openPlotId = null; return render(); }
+    var area = p.parent_id ? plotOf(p.parent_id) : null;
     var tl = tablesOf(p.id);
     var nextNo = tl.length + 1;
     draw(head() +
-      '<button class="btn btn-light btn-small" id="back">← All plots</button>' +
+      '<button class="btn btn-light btn-small" id="back">← ' + esc(area ? area.name : 'All areas') + '</button>' +
       '<div class="stat-grid"><div class="stat">Plot<b>' + esc(p.name) + '</b></div><div class="stat">Tables<b>' + tl.length + '</b></div>' +
       '<div class="stat">Plants (total)<b>' + num(plotTotal(p.id)) + '</b><span class="muted">sum of table capacities</span></div></div>' +
       '<div class="card"><div class="card-title">Add tables quickly</div><div class="form-grid">' +
@@ -170,8 +227,16 @@
       }).join('') +
       (tl.length ? '<tr class="total-row"><th>Total</th><th>' + num(plotTotal(p.id)) + '</th><th></th></tr>' : '') + '</table>' +
       '<div class="card"><div class="card-title">Plot settings</div><div class="add-row"><input id="pn" value="' + esc(p.name) + '"><button class="btn btn-secondary btn-small" id="ren">Rename</button></div>' +
-      '<button class="btn btn-light btn-small" id="tog">' + (p.active ? 'Hide this plot (inactive)' : 'Show this plot again') + '</button></div>');
-    document.getElementById('back').onclick = function () { openPlotId = null; render(); };
+      '<button class="btn btn-light btn-small" id="tog">' + (p.active ? 'Hide this plot' : 'Show this plot again') + '</button>' +
+      '<button class="btn btn-light btn-small" id="delp">🗑 Delete plot</button></div>');
+    document.getElementById('back').onclick = function () { openPlotId = null; openAreaId = p.parent_id || null; render(); };
+    document.getElementById('delp').onclick = function () {
+      var nt = tl.length;
+      if (!confirm('Delete plot ' + p.name + (nt ? ' and its ' + nt + ' tables' : '') + '? This cannot be undone.')) return;
+      if (nt && prompt('Type DELETE to confirm deleting ' + nt + ' tables') !== 'DELETE') return toast('Not deleted');
+      openPlotId = null; openAreaId = p.parent_id || null;
+      saveThen([{ id: p.id, delete: true }], [], 'Deleted ' + p.name);
+    };
     document.getElementById('addt').onclick = function () {
       var prefix = document.getElementById('tp').value, from = parseInt(document.getElementById('tf').value, 10), to = parseInt(document.getElementById('tt').value, 10);
       var cap = Math.max(0, parseInt(document.getElementById('tc').value, 10) || 0);
@@ -242,8 +307,11 @@
     el.textContent = '@media print { @page { ' + ({ label: 'size: 100mm 50mm; margin: 0;', 'label-rot': 'size: 50mm 100mm; margin: 0;', a4: 'size: A4 landscape; margin: 5mm;' }[kind]) + ' } }';
   }
   function viewQR() {
-    var list = plots.filter(function (p) { return p.active; }).sort(natural);
-    if (!qrPlotId || !plotOf(qrPlotId)) qrPlotId = list.length ? list[0].id : null;
+    var al = areas().filter(function (a) { return a.active; });
+    if (!qrAreaId || !plotOf(qrAreaId)) qrAreaId = al.length ? al[0].id : null;
+    var list = qrAreaId ? subsOf(qrAreaId).filter(function (p) { return p.active; }) : [];
+    if (qrAreaId && tablesOf(qrAreaId).length) list = [plotOf(qrAreaId)].concat(list);
+    if (!qrPlotId || !list.some(function (p) { return p.id === qrPlotId; })) qrPlotId = list.length ? list[0].id : null;
     var tl = qrPlotId ? tablesOf(qrPlotId) : [];
     draw(head() +
       '<label>Paper <select id="paper">' + [
@@ -252,12 +320,15 @@
         ['a4', 'A4 paper, landscape – 8 stickers per page (cut out)']
       ].map(function (o) { return '<option value="' + o[0] + '"' + (paper() === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
       '<p class="muted">Print window: Scale <b>100%</b>, Margins <b>None</b>' + (paper() === 'a4' ? ', paper A4, Landscape.' : ', printer T4301 with paper 100x50.') + '</p>' +
-      '<label>Plot <select id="qp">' + list.map(function (p) { return '<option value="' + p.id + '"' + (p.id === qrPlotId ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></label>' +
+      '<div class="form-grid"><label>Area <select id="qa">' + al.map(function (a) { return '<option value="' + a.id + '"' + (a.id === qrAreaId ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</select></label>' +
+      '<label>Plot <select id="qp">' + list.map(function (p) { return '<option value="' + p.id + '"' + (p.id === qrPlotId ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></label></div>' +
+      (list.length ? '' : '<p class="empty">This area has no plots yet. Add them in "Plots & tables".</p>') +
       '<div class="row"><button class="btn btn-light btn-small" id="all">Tick all</button><button class="btn btn-light btn-small" id="none">Untick all</button></div>' +
       '<div class="checks">' + tl.map(function (t) { return '<label class="check"><input type="checkbox" data-qt="' + t.id + '" checked> ' + esc(t.name) + '</label>'; }).join('') + '</div>' +
       (tl.length ? '' : '<p class="empty">This plot has no tables yet. Add them in "Plots & tables".</p>') +
       '<button class="btn btn-primary btn-xl" id="print">🖨 Print selected stickers</button><h2>Preview</h2><div class="sheet" id="preview"></div>');
     document.getElementById('paper').onchange = function (e) { store('wkc_qr_paper', e.target.value); render(); };
+    document.getElementById('qa').onchange = function (e) { qrAreaId = e.target.value; qrPlotId = null; render(); };
     var qp = document.getElementById('qp');
     if (qp) qp.onchange = function () { qrPlotId = qp.value; render(); };
     function selected() {
@@ -282,22 +353,29 @@
 
   /* ---------- summary ---------- */
   function viewSummary() {
-    var list = plots.slice().sort(natural), grand = 0, gt = 0;
+    var grand = 0, gt = 0, rowsHtml = '';
+    areas().forEach(function (a) {
+      var subs = subsOf(a.id), at = areaTotal(a.id), an = areaTables(a.id);
+      if (a.active) { grand += at; gt += an; }
+      rowsHtml += '<tr class="total-row' + (a.active ? '' : ' inactive') + '"><td>' + esc(a.name) + (a.active ? '' : ' (hidden)') + '</td><td class="num-right">' + subs.length + '</td><td class="num-right">' + an + '</td><td class="num-right">' + num(at) + '</td></tr>';
+      subs.forEach(function (p) {
+        rowsHtml += '<tr' + (p.active ? '' : ' class="inactive"') + '><td style="padding-left:28px">' + esc(p.name) + (p.active ? '' : ' (hidden)') + '</td><td></td><td class="num-right">' + tablesOf(p.id).length + '</td><td class="num-right">' + num(plotTotal(p.id)) + '</td></tr>';
+      });
+    });
     draw(head() +
       '<button class="btn btn-secondary btn-small" id="csv">⬇ Download all tables (CSV / Excel)</button>' +
-      '<table class="list"><tr><th>Plot</th><th class="num-right">Tables</th><th class="num-right">Plants (capacity)</th></tr>' +
-      list.map(function (p) {
-        var n = tablesOf(p.id).length, c = plotTotal(p.id); if (p.active) { grand += c; gt += n; }
-        return '<tr' + (p.active ? '' : ' class="inactive"') + '><td><b>' + esc(p.name) + '</b>' + (p.active ? '' : ' (inactive)') + '</td><td class="num-right">' + n + '</td><td class="num-right">' + num(c) + '</td></tr>';
-      }).join('') +
-      '<tr class="total-row"><th>Total (active plots)</th><th class="num-right">' + gt + '</th><th class="num-right">' + num(grand) + '</th></tr></table>');
+      '<table class="list"><tr><th>Area / plot</th><th class="num-right">Plots</th><th class="num-right">Tables</th><th class="num-right">Plants</th></tr>' + rowsHtml +
+      '<tr class="total-row"><th>Total (all shown areas)</th><th></th><th class="num-right">' + gt + '</th><th class="num-right">' + num(grand) + '</th></tr></table>');
     document.getElementById('csv').onclick = function () {
-      var rows = [['Plot', 'Table', 'Capacity (plants)']];
-      list.forEach(function (p) { tablesOf(p.id).forEach(function (t) { rows.push([p.name, t.name, t.capacity]); }); });
+      var rows = [['Area', 'Plot', 'Table', 'Capacity (plants)']];
+      areas().forEach(function (a) {
+        tablesOf(a.id).forEach(function (t) { rows.push([a.name, a.name, t.name, t.capacity]); });
+        subsOf(a.id).forEach(function (p) { tablesOf(p.id).forEach(function (t) { rows.push([a.name, p.name, t.name, t.capacity]); }); });
+      });
       var csv = rows.map(function (r) { return r.map(function (v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\r\n');
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
-      a.download = 'wkc-plant-capacity.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { a.remove(); }, 500);
+      var el = document.createElement('a');
+      el.href = URL.createObjectURL(new Blob([String.fromCharCode(0xFEFF) + csv], { type: 'text/csv' }));
+      el.download = 'wkc-plant-capacity.csv'; document.body.appendChild(el); el.click(); setTimeout(function () { el.remove(); }, 500);
     };
   }
 
@@ -327,7 +405,7 @@
   /* ---------- start ---------- */
   function net() { var n = document.getElementById('net'); n.textContent = navigator.onLine ? '● Online' : '● Offline'; n.className = 'pill ' + (navigator.onLine ? 'pill-on' : 'pill-off'); }
   window.addEventListener('online', net); window.addEventListener('offline', net); net();
-  document.getElementById('homeBtn').onclick = function () { tab = 'plots'; openPlotId = null; render(); };
+  document.getElementById('homeBtn').onclick = function () { tab = 'plots'; openAreaId = null; openPlotId = null; render(); };
   if (!KEY) { app.innerHTML = '<div class="card card-error">Database address missing in shared/config.js</div>'; return; }
   rpc('qr_status', {}).then(function (s) {
     if (!s.has_passcode) return screenLock(true);
