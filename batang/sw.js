@@ -1,5 +1,5 @@
 /* Offline support. When any file of this app changes, increase VERSION. */
-var VERSION = 'wkc-batang-1.0.0';
+var VERSION = 'wkc-batang-1.1.0';
 var PREFIX = 'wkc-batang-';
 var FILES = ['./', 'index.html', 'app.js', 'app.css', 'manifest.webmanifest', '../shared/config.js', '../icons/buah-192.png', '../icons/buah-512.png'];
 var JSQR = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';

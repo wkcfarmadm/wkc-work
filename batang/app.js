@@ -48,7 +48,19 @@
   function fTime(v) { var d = new Date(ts(v)); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   function fDate(v) { var d = new Date(ts(v)); return d.getDate() + ' ' + MON[d.getMonth()]; }
   function fDT(v) { return fDate(v) + ' ' + fTime(v); }
-  function dayKey(v) { var d = new Date(ts(v)); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  // Farm rules (farm time UTC+8): lunch 13:00-13:30 is not working time; working time stops at 19:00.
+  var TZ = 8 * 3600000, HR = 3600000, DAY = 24 * HR;
+  function dayStart(v) { var t = ts(v); return Math.floor((t + TZ) / DAY) * DAY - TZ; }
+  function dayKey(v) { var d = new Date(dayStart(v) + TZ); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+  function cutoff7pm(v) { return Math.max(ts(v), dayStart(v) + 19 * HR); }
+  function workMs(s, e) {
+    s = ts(s); e = ts(e); if (!(e > s)) return 0;
+    var n = 0;
+    for (var d = dayStart(s); d < e; d += DAY) {
+      n += Math.max(0, Math.min(e, d + 19 * HR) - Math.max(s, d)) - Math.max(0, Math.min(e, d + 13.5 * HR) - Math.max(s, d + 13 * HR));
+    }
+    return n;
+  }
   function fDur(ms) { if (!(ms > 0)) ms = 0; var m = Math.floor(ms / 60000); return Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm'; }
   function natural(a, b) { return (a.sort || 0) - (b.sort || 0) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true }); }
   function toast(m) { var t = document.getElementById('toast'); t.textContent = m; t.className = 'toast show'; clearTimeout(t._h); t._h = setTimeout(function () { t.className = 'toast'; }, 3200); }
@@ -67,10 +79,10 @@
       .filter(function (p) { return p.job_id === jid && !p.deleted; }).sort(function (a, b) { return ts(a.start_at) - ts(b.start_at); });
   }
   function running(jid) { return periodsOf(jid).find(function (p) { return !p.end_at; }); }
-  function pMs(p) { return (p.end_at ? ts(p.end_at) : Date.now()) - ts(p.start_at); }
+  function pMs(p) { return workMs(p.start_at, p.end_at ? p.end_at : Date.now()); }
   function jobMs(jid) { return periodsOf(jid).reduce(function (s, p) { return s + pMs(p); }, 0); }
   function jobWorkers(jid) { var o = []; periodsOf(jid).forEach(function (p) { (p.worker_ids || []).forEach(function (w) { if (o.indexOf(w) < 0) o.push(w); }); }); return o; }
-  function workerJobMs(jid, wid) { return periodsOf(jid).filter(function (p) { return p.end_at && p.worker_ids.indexOf(wid) >= 0; }).reduce(function (s, p) { return s + pMs(p); }, 0); }
+  function workerJobMs(jid, wid) { return periodsOf(jid).filter(function (p) { return p.end_at && (p.worker_ids || []).indexOf(wid) >= 0; }).reduce(function (s, p) { return s + pMs(p); }, 0); }
   function openJobs() { return jobs().filter(function (j) { return j.status === 'open'; }).sort(function (a, b) { return ts(b.created_at) - ts(a.created_at); }); }
   function pending() {
     var n = 0;
@@ -85,6 +97,21 @@
     var t = table(m[2].toLowerCase());
     if (t) return { id: t.id, label: tableLabel(t) };
     return { id: m[2].toLowerCase(), label: m[3] + ' / ' + m[4] };
+  }
+
+  // A period still running after 19:00 of its start day is ended at 19:00. The job stays open (continue next day).
+  function autoEnd() {
+    Object.keys(S.periods).forEach(function (k) {
+      var p = S.periods[k];
+      if (p.end_at || p.deleted) return;
+      var c = cutoff7pm(p.start_at);
+      if (Date.now() < c) return;
+      saveLocal('periods', Object.assign({}, p, { end_at: new Date(c).toISOString(), end_action: 'stop', auto: 'end7pm', end_table_id: p.start_table_id, end_label: p.start_label }));
+    });
+  }
+  function unnamed(jid) { return periodsOf(jid).filter(function (p) { return p.end_at && !(p.worker_ids || []).length; }); }
+  function periodText(p) {
+    return fDate(p.start_at) + ' ' + fTime(p.start_at) + '–' + fTime(p.end_at) + (p.auto === 'gap' ? ' (missed day)' : p.auto === 'end7pm' ? ' (auto-ended 7pm)' : '');
   }
 
   /* ================= server ================= */
@@ -118,7 +145,7 @@
       (d.jobs || []).forEach(function (r) { var l = S.jobs[r.id]; if (l && l._dirty) return; if (!l || l.updated_at !== r.updated_at) { S.jobs[r.id] = r; changed = true; } });
       (d.periods || []).forEach(function (r) { var l = S.periods[r.id]; if (l && l._dirty) return; if (!l || l.updated_at !== r.updated_at) { S.periods[r.id] = r; changed = true; } });
       S.lastPull = d.server_time; S.lastSync = nowIso(); syncErr = null;
-      prune(); persist();
+      prune(); persist(); autoEnd();
       if (changed && onDataChange) onDataChange();
     }).catch(function (e) {
       syncErr = e.message || String(e);
@@ -219,7 +246,8 @@
   function live() {
     clearInterval(liveT);
     liveT = setInterval(function () {
-      document.querySelectorAll('[data-live]').forEach(function (el) { el.textContent = fDur(Date.now() - Number(el.getAttribute('data-live')) + Number(el.getAttribute('data-base') || 0)); });
+      autoEnd();
+      document.querySelectorAll('[data-live]').forEach(function (el) { el.textContent = fDur(workMs(Number(el.getAttribute('data-live')), Date.now())); });
     }, 20000);
   }
 
@@ -268,6 +296,7 @@
 
   /* ---------- home = camera ---------- */
   function screenHome() {
+    autoEnd();
     var open = openJobs(), run = open.filter(function (j) { return running(j.id); }), paused = open.length - run.length;
     draw('<p class="center big" style="margin:4px 0 8px">Scan the QR at the table</p>' +
       '<div class="video-wrap"><video id="cam" playsinline muted></video><div class="aim"></div></div>' +
@@ -310,6 +339,7 @@
 
   /* ---------- after a scan: start / end / continue ---------- */
   function afterScan(loc) {
+    autoEnd();
     var open = openJobs();
     if (!open.length) return startJob(loc);
     go(screenChoose, loc);
@@ -318,22 +348,23 @@
     var open = openJobs(), run = open.filter(function (j) { return running(j.id); }), paused = open.filter(function (j) { return !running(j.id); });
     draw('<div class="loc">📍 ' + esc(loc.label) + '</div>' +
       run.map(function (j) {
-        var p = running(j.id), old = dayKey(p.start_at) !== dayKey(Date.now());
-        return '<div class="card run"><div>🔴 Working since <b>' + fTime(p.start_at) + '</b>' + (old ? ' <b>(' + fDate(p.start_at) + ')</b>' : '') + ' · from <b>' + esc(p.start_label) + '</b></div>' +
+        var p = running(j.id);
+        return '<div class="card run"><div>🔴 Working since <b>' + fTime(p.start_at) + '</b> · from <b>' + esc(p.start_label) + '</b></div>' +
           '<div class="clock" data-live="' + ts(p.start_at) + '">' + fDur(pMs(p)) + '</div>' +
-          (old ? '<div class="warn">⚠ Started on an earlier day and never ended – the night is being counted. End it now and tell Admin.</div>' : '') +
           '<button class="btn btn-end" data-end="' + j.id + '">■ END this job here<small>then choose who worked</small></button></div>';
       }).join('') +
       paused.map(function (j) {
         var ps = periodsOf(j.id), last = ps[ps.length - 1];
         return '<div class="card paused"><div>⏸ Unfinished job started <b>' + fDT(j.created_at) + '</b> at ' + esc(j.start_label) + '</div>' +
           (last ? '<div class="muted">Last stopped at ' + esc(last.end_label) + ' · ' + fDT(last.end_at) + ' · ' + esc(names(jobWorkers(j.id))) + '</div>' : '') +
+          (unnamed(j.id).length ? '<div class="warn">Not ended by 7pm – ended automatically. Who worked is not chosen yet.</div>' +
+            '<button class="btn btn-end" data-end="' + j.id + '">■ END this job here<small>choose who worked</small></button>' : '') +
           '<button class="btn btn-cont" data-cont="' + j.id + '">↻ CONTINUE this job here</button></div>';
       }).join('') +
       '<button class="btn btn-start" id="new">▶ START NEW job here</button>' +
       '<button class="btn btn-light" id="cancel">✕ Cancel</button>');
     app.querySelectorAll('[data-end]').forEach(function (b) { b.onclick = function () { go(screenNames, b.getAttribute('data-end'), loc); }; });
-    app.querySelectorAll('[data-cont]').forEach(function (b) { b.onclick = function () { continueJob(b.getAttribute('data-cont'), loc); }; });
+    app.querySelectorAll('[data-cont]').forEach(function (b) { b.onclick = function () { askMissedDays(b.getAttribute('data-cont'), loc); }; });
     document.getElementById('new').onclick = function () { startJob(loc); };
     document.getElementById('cancel').onclick = function () { go(screenHome); };
     if (run.length) live();
@@ -341,7 +372,7 @@
 
   function newPeriod(job, loc, at) {
     return { id: uid(), job_id: job.id, work_type: WORK_TYPE, start_at: at, end_at: null, start_table_id: loc.id, start_label: loc.label,
-      end_table_id: null, end_label: null, end_action: null, worker_ids: [], device_id: S.device, deleted: false };
+      end_table_id: null, end_label: null, end_action: null, worker_ids: [], device_id: S.device, deleted: false, auto: null };
   }
   function startJob(loc) {
     if (busy) return; busy = true;
@@ -353,25 +384,59 @@
     go(screenOk, { title: 'Job STARTED', icon: '▶', kind: 'periods', id: p.id,
       lines: [['Start table', loc.label], ['Time', fDT(now)]], note: 'When the work ends: open the app and scan the ending table.' });
   }
-  function continueJob(jid, loc) {
+  // Days between the last scan of this job and today with no scan: counted 1:30pm-7pm (unless unticked).
+  function missedDays(jid) {
+    var ps = periodsOf(jid), last = ps[ps.length - 1], out = [];
+    if (!last || !last.end_at) return out;
+    for (var d = dayStart(last.end_at) + DAY; d < dayStart(Date.now()); d += DAY) out.push(d);
+    return out;
+  }
+  function askMissedDays(jid, loc) {
+    var days = missedDays(jid);
+    if (!days.length) return continueJob(jid, loc, []);
+    go(screenMissed, jid, loc, days);
+  }
+  function screenMissed(jid, loc, days) {
+    var sel = days.slice();
+    draw('<div class="loc">📍 ' + esc(loc.label) + '</div><h1>Days not scanned</h1>' +
+      '<p>This job was not scanned on these days. They will be counted as work <b>1:30pm – 7pm</b>. Untick a day if nobody did this job that day.</p>' +
+      '<div class="names">' + days.map(function (d) { return '<button class="btn name sel" data-d="' + d + '">' + fDate(d + 12 * HR) + '</button>'; }).join('') + '</div>' +
+      '<button class="btn btn-cont" id="go">↻ CONTINUE this job here</button><button class="btn btn-light" id="cancel">✕ Cancel</button>');
+    app.querySelectorAll('[data-d]').forEach(function (b) {
+      b.onclick = function () { var d = Number(b.getAttribute('data-d')), i = sel.indexOf(d); if (i >= 0) sel.splice(i, 1); else sel.push(d); b.classList.toggle('sel', i < 0); };
+    });
+    document.getElementById('go').onclick = function () { continueJob(jid, loc, sel.slice().sort()); };
+    document.getElementById('cancel').onclick = function () { go(screenHome); };
+  }
+  function continueJob(jid, loc, gapDays) {
     if (busy) return; busy = true;
     var j = S.jobs[jid];
     if (!j || j.status !== 'open' || running(jid)) { toast('This job changed. Please scan again.'); return go(screenHome); }
+    var ps = periodsOf(jid), last = ps[ps.length - 1];
+    gapDays.forEach(function (d) {
+      saveLocal('periods', { id: uid(), job_id: j.id, work_type: WORK_TYPE, start_at: new Date(d + 13.5 * HR).toISOString(), end_at: new Date(d + 19 * HR).toISOString(),
+        start_table_id: last ? last.end_table_id : null, start_label: last ? last.end_label : j.start_label, end_table_id: loc.id, end_label: loc.label,
+        end_action: 'stop', auto: 'gap', worker_ids: [], device_id: S.device, deleted: false });
+    });
     var now = nowIso(), p = newPeriod(j, loc, now);
     saveLocal('periods', p);
-    go(screenOk, { title: 'Job CONTINUED', icon: '↻', kind: 'periods', id: p.id,
-      lines: [['Job started', fDT(j.created_at) + ' at ' + j.start_label], ['Now at', loc.label], ['Time', fDT(now)], ['Job time so far', fDur(jobMs(jid))]] });
+    var lines = [['Job started', fDT(j.created_at) + ' at ' + j.start_label], ['Now at', loc.label], ['Time', fDT(now)]];
+    if (gapDays.length) lines.push(['Days not scanned', gapDays.map(function (d) { return fDate(d + 12 * HR); }).join(', ') + ' (1:30pm–7pm each)']);
+    lines.push(['Job time so far', fDur(jobMs(jid))]);
+    go(screenOk, { title: 'Job CONTINUED', icon: '↻', kind: 'periods', id: p.id, lines: lines,
+      note: unnamed(jid).length ? 'Names for the earlier days are chosen when you END this job.' : '' });
   }
 
   /* ---------- end: choose workers, then finished / not finished ---------- */
   function screenNames(jid, loc) {
     var p = running(jid);
-    if (!p) { toast('This job is not running any more.'); return go(screenHome); }
-    var prev = periodsOf(jid).filter(function (x) { return x.end_at; }).pop();
+    var prev = periodsOf(jid).filter(function (x) { return x.end_at && (x.worker_ids || []).length; }).pop(), also = unnamed(jid);
     var sel = prev ? prev.worker_ids.filter(function (w) { return S.workers.some(function (x) { return x.id === w && x.active; }); }) : [];
+    if (!p && !also.length) { toast('This job is not running any more.'); return go(screenHome); }
     var endAt = Date.now();
-    draw('<div class="card"><div><b>' + esc(p.start_label) + '</b> → <b>' + esc(loc.label) + '</b></div>' +
-      '<div>' + fTime(p.start_at) + ' – ' + fTime(endAt) + ' · <b>' + fDur(endAt - ts(p.start_at)) + '</b></div></div>' +
+    draw('<div class="card">' + (p ? '<div><b>' + esc(p.start_label) + '</b> → <b>' + esc(loc.label) + '</b></div>' +
+      '<div>' + fTime(p.start_at) + ' – ' + fTime(endAt) + ' · <b>' + fDur(workMs(p.start_at, endAt)) + '</b>' + (workMs(p.start_at, endAt) < endAt - ts(p.start_at) - 60000 ? ' <span class="muted">(lunch / after 7pm not counted)</span>' : '') + '</div>' : '<div>📍 <b>' + esc(loc.label) + '</b></div>') +
+      (also.length ? '<div class="warn">' + (p ? 'The same names are also used for: ' : 'Names for: ') + also.map(function (x) { return esc(periodText(x)); }).join(' · ') + '</div>' : '') + '</div>' +
       '<h1>Who did this work?</h1><p class="muted">Tap every name.</p>' +
       '<div class="names">' + activeWorkers().map(function (w) {
         return '<button class="btn name' + (sel.indexOf(w.id) >= 0 ? ' sel' : '') + '" data-w="' + w.id + '">' + esc(w.name) + '</button>';
@@ -387,23 +452,28 @@
       b.onclick = function () { var id = b.getAttribute('data-w'), i = sel.indexOf(id); if (i >= 0) sel.splice(i, 1); else sel.push(id); b.classList.toggle('sel', i < 0); upd(); };
     });
     upd();
-    fin.onclick = function () { endJob(jid, p.id, loc, true, sel.slice()); };
-    st.onclick = function () { endJob(jid, p.id, loc, false, sel.slice()); };
+    fin.onclick = function () { endJob(jid, p ? p.id : null, loc, true, sel.slice()); };
+    st.onclick = function () { endJob(jid, p ? p.id : null, loc, false, sel.slice()); };
     document.getElementById('cancel').onclick = function () { go(screenHome); };
   }
   function endJob(jid, pid, loc, finish, ids) {
     if (busy || !ids.length) return; busy = true;
-    var p = S.periods[pid], j = S.jobs[jid];
-    if (!p || p.end_at) { toast('This work period was already ended.'); return go(screenHome); }
+    var p = pid ? S.periods[pid] : null, j = S.jobs[jid];
+    if (pid && (!p || p.end_at)) { toast('This work period was already ended.'); return go(screenHome); }
     var now = nowIso();
-    saveLocal('periods', Object.assign({}, p, { end_at: now, end_table_id: loc.id, end_label: loc.label, end_action: finish ? 'finish' : 'stop', worker_ids: ids }));
+    var also = unnamed(jid);
+    also.forEach(function (x) { saveLocal('periods', Object.assign({}, x, { worker_ids: ids })); });
+    if (p) saveLocal('periods', Object.assign({}, p, { end_at: now, end_table_id: loc.id, end_label: loc.label, end_action: finish ? 'finish' : 'stop', worker_ids: ids }));
     if (finish) saveLocal('jobs', Object.assign({}, j, { status: 'finished', finished_at: now, end_table_id: loc.id, end_label: loc.label }));
-    var lines = [['From', p.start_label], ['To', loc.label], ['This time', fTime(p.start_at) + ' – ' + fTime(now) + ' (' + fDur(ts(now) - ts(p.start_at)) + ')'], ['Workers', names(ids)]];
-    if (finish && periodsOf(jid).length > 1) {
-      lines.push(['Whole job', j.start_label + ' → ' + loc.label], ['Total job time', fDur(jobMs(jid))],
+    var lines = p ? [['From', p.start_label], ['To', loc.label], ['This time', fTime(p.start_at) + ' – ' + fTime(now) + ' (' + fDur(workMs(p.start_at, now)) + ')'], ['Workers', names(ids)]]
+      : [['At', loc.label], ['Workers', names(ids)]];
+    if (also.length) lines.push(['Also for', also.map(periodText).join(', ')]);
+    if (periodsOf(jid).length > 1) {
+      lines.push([finish ? 'Whole job' : 'Job so far', j.start_label + ' → ' + loc.label], ['Total job time', fDur(jobMs(jid))],
         ['Each worker', jobWorkers(jid).map(function (w) { return workerName(w) + ' ' + fDur(workerJobMs(jid, w)); }).join(', ')]);
     }
-    go(screenOk, { title: finish ? 'Job FINISHED' : 'Stopped – not finished', icon: finish ? '✔' : '⏸', kind: 'periods', id: pid, lines: lines,
+    var badgeId = pid || (also.length ? also[also.length - 1].id : null);
+    go(screenOk, { title: finish ? 'Job FINISHED' : 'Stopped – not finished', icon: finish ? '✔' : '⏸', kind: badgeId ? 'periods' : 'jobs', id: badgeId || jid, lines: lines,
       note: finish ? '' : 'The job stays open. Next time scan the table where you start again and tap "CONTINUE".' });
   }
 
@@ -424,7 +494,7 @@
     Object.keys(S.periods).forEach(function (k) {
       var p = S.periods[k]; if (p.deleted || !p.end_at || ts(p.start_at) < since) return;
       var d = dayKey(p.start_at);
-      p.worker_ids.forEach(function (w) { var o = per[w] = per[w] || {}; o[d] = (o[d] || 0) + pMs(p); });
+      (p.worker_ids || []).forEach(function (w) { var o = per[w] = per[w] || {}; o[d] = (o[d] || 0) + pMs(p); });
     });
     var days = []; for (var i = 0; i < 7; i++) days.push(dayKey(Date.now() - i * 86400000));
     var ws = Object.keys(per).sort(function (a, b) { return workerName(a).localeCompare(workerName(b)); });
@@ -438,7 +508,7 @@
       '<h2>Hours per worker (last 7 days)</h2>' + (ws.length ? '<div style="overflow-x:auto"><table class="list"><tr><th>Worker</th>' + days.map(function (d) { return '<th>' + fDate(d + 'T12:00:00') + '</th>'; }).join('') + '</tr>' +
         ws.map(function (w) { return '<tr><td><b>' + esc(workerName(w)) + '</b></td>' + days.map(function (d) { return '<td>' + (per[w][d] ? fDur(per[w][d]) : '–') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div>'
         : '<p class="muted">No finished work yet.</p>') +
-      '<p class="muted">Each worker gets the time of every period where their name was chosen at the end scan.</p>' +
+      '<p class="muted">Each worker gets the time of every period where their name was chosen at the end scan. Lunch 1:00–1:30pm and time after 7pm are not counted. A job not ended by 7pm is ended automatically at 7pm and continues next time.</p>' +
       '<div class="row"><button class="btn btn-light" id="sync">↻ Sync now</button><button class="btn btn-start" id="back">📷 Back to camera</button></div>' +
       '<p class="muted center">Phone ID ' + esc(S.device.slice(0, 8)) + '</p>');
     app.querySelectorAll('[data-close]').forEach(function (b) {
@@ -467,9 +537,10 @@
   });
   // Another tab/phone window changed the saved data
   window.addEventListener('storage', function (e) { if (e.key === LS) { S = load(); if (current) current(); } });
-  setInterval(sync, 60000);
+  setInterval(function () { autoEnd(); sync(); }, 60000);
 
   if (!KEY) { draw('<p class="warn">The app is not connected to the database (config missing).</p>'); return; }
+  autoEnd();
   go(S.token ? screenHome : screenLogin);
   sync();
 
@@ -483,5 +554,5 @@
       if (app.querySelector('#cam')) location.reload();   // new version: reload when on the camera screen
     });
   }
-  window.WKCBB = { S: function () { return S; }, sync: sync, afterScan: afterScan, parseQR: parseQR };   // for testing
+  window.WKCBB = { S: function () { return S; }, sync: sync, afterScan: afterScan, parseQR: parseQR, workMs: workMs, autoEnd: autoEnd };   // for testing
 })();
