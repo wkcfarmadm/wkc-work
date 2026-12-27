@@ -211,7 +211,9 @@ async function loadPunches(d) {
 }
 
 // ---------- rules ----------
-function wname(code) { const w = S.workers.get(code); return w ? (w.name || code) : code; }
+function wname(code) { const w = S.workers.get(code); return w ? ((w.nickname || "").trim() || w.name || code) : code; }
+function fullName(code) { const w = S.workers.get(code); return w ? (w.name || code) : code; }
+function matches(w, q) { return !q || (w.name || "").toLowerCase().includes(q) || (w.nickname || "").toLowerCase().includes(q) || w.emp_code.includes(q); }
 function isMainGroup(g) { const c = S.cats.find((x) => x.id === g.category_id); return c && c.kind === "main"; }
 function planFor(date, groupId) { return S.plans.find((p) => p.work_date === date && p.group_id === groupId); }
 function teamFor(group, date) {
@@ -407,27 +409,38 @@ function renderBacklog(el) {
 }
 function renderWorkers(el) {
   const box = h("div", { class: "card", style: "overflow-x:auto" });
-  const search = h("input", { type: "search", placeholder: "找名字或号码", style: "min-height:44px;border:1px solid #9DB0A4;border-radius:8px;padding:0 10px;width:100%;max-width:320px", value: S.wsearch || "" });
+  const search = h("input", { type: "search", placeholder: "找小名、正名或号码", style: "min-height:44px;border:1px solid #9DB0A4;border-radius:8px;padding:0 10px;width:100%;max-width:320px", value: S.wsearch || "" });
   const filterSel = h("select", { style: "min-height:44px;border:1px solid #9DB0A4;border-radius:8px;padding:0 10px" },
     h("option", { value: "all" }, "全部"), h("option", { value: "on" }, "只看 Active"), h("option", { value: "off" }, "只看 Not active"));
   filterSel.value = S.wfilter || "all";
   const draw = () => {
     S.wsearch = search.value; S.wfilter = filterSel.value;
     const q = search.value.trim().toLowerCase();
-    const rows = [...S.workers.values()].filter((w) => (!q || (w.name || "").toLowerCase().includes(q) || w.emp_code.includes(q)) &&
+    const rows = [...S.workers.values()].filter((w) => matches(w, q) &&
       (filterSel.value === "all" || (filterSel.value === "on") === (w.active !== false)));
     rows.sort((a, b) => (b.active !== false) - (a.active !== false) || (+a.emp_code || 0) - (+b.emp_code || 0));
     const tb = h("tbody");
     for (const w of rows) {
       const st = status(w.emp_code, S.date);
+      const nick = h("input", { value: w.nickname || "", placeholder: "写小名", "aria-label": "小名 " + (w.name || w.emp_code),
+        style: "min-height:40px;width:130px;border:1px solid #9DB0A4;border-radius:6px;padding:0 8px" });
+      const saveNick = async () => {
+        const v = nick.value.trim();
+        if (v === (w.nickname || "")) return;
+        await run(sb.from("workers").update({ nickname: v || null }).eq("emp_code", w.emp_code), v ? "小名已存：" + v : "已清除小名");
+        w.nickname = v || null;
+      };
+      nick.addEventListener("change", saveNick);
+      nick.addEventListener("keydown", (e) => { if (e.key === "Enter") nick.blur(); });
       tb.append(h("tr", {},
         h("td", {}, w.emp_code),
-        h("td", {}, h("button", { class: "btn link", style: "padding:0;min-height:36px", onclick: () => { S.sel = { key: "w:" + w.emp_code, ctx: { type: "worker" }, emp: w.emp_code }; renderSide(); showSideOnPhone(); } }, w.name || "(没名字)")),
+        h("td", {}, nick),
+        h("td", {}, h("button", { class: "btn link", style: "padding:0;min-height:36px;text-align:left", onclick: () => { S.sel = { key: "w:" + w.emp_code, ctx: { type: "worker" }, emp: w.emp_code }; renderSide(); showSideOnPhone(); } }, w.name || "(没名字)")),
         h("td", {}, st.t || "—"),
         h("td", {}, h("button", { class: "switch" + (w.active !== false ? " on" : ""), "aria-pressed": w.active !== false ? "true" : "false",
-          onclick: () => run(sb.from("workers").update({ active: w.active === false }).eq("emp_code", w.emp_code), (w.name || w.emp_code) + (w.active === false ? " 设为 Active" : " 设为 Not active")) }, w.active !== false ? "Active" : "Not active"))));
+          onclick: () => run(sb.from("workers").update({ active: w.active === false }).eq("emp_code", w.emp_code), wname(w.emp_code) + (w.active === false ? " 设为 Active" : " 设为 Not active")) }, w.active !== false ? "Active" : "Not active"))));
     }
-    table.replaceChildren(h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "号码"), h("th", { scope: "col" }, "名字"), h("th", { scope: "col" }, "今天"), h("th", { scope: "col" }, "状态"))), tb);
+    table.replaceChildren(h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "号码"), h("th", { scope: "col" }, "小名"), h("th", { scope: "col" }, "正名（ZKBio Time）"), h("th", { scope: "col" }, "今天"), h("th", { scope: "col" }, "状态"))), tb);
     count.textContent = rows.length + " 人";
   };
   const table = h("table", { class: "wl" }); const count = h("span", { class: "mut" });
@@ -469,7 +482,7 @@ function renderSide() {
     return;
   }
   const emp = sel.emp; const st = status(emp, S.date);
-  el.append(h("div", {}, h("h2", {}, wname(emp)), h("div", { class: "mut" }, "号码 " + emp + " · " + (st.t || prettyDate(S.date)))));
+  el.append(h("div", {}, h("h2", {}, wname(emp)), h("div", { class: "mut" }, (wname(emp) !== fullName(emp) ? "正名 " + fullName(emp) + " · " : "") + "号码 " + emp + " · " + (st.t || prettyDate(S.date)))));
   const ctx = sel.ctx;
   if (ctx.type === "group" || ctx.type === "task") {
     const group = ctx.type === "group" ? S.groups.find((g) => g.id === ctx.id) : null;
@@ -522,19 +535,19 @@ function modal(title, body, actions) {
   const f = bg.querySelector("input,select,textarea"); if (f) f.focus();
   return close;
 }
-function activeWorkers() { return [...S.workers.values()].filter((w) => w.active !== false).sort((a, b) => (a.name || "").localeCompare(b.name || "")); }
+function activeWorkers() { return [...S.workers.values()].filter((w) => w.active !== false).sort((a, b) => wname(a.emp_code).localeCompare(wname(b.emp_code))); }
 function openPicker({ title, onPick, exclude = [] }) {
   const sched = scheduledOn(S.date);
-  const search = h("input", { type: "search", placeholder: "找名字", "aria-label": "找名字" });
+  const search = h("input", { type: "search", placeholder: "找小名或正名", "aria-label": "找名字" });
   const grid = h("div", { class: "pick" });
   const draw = () => {
     const q = search.value.trim().toLowerCase();
-    const ws = activeWorkers().filter((w) => !exclude.includes(w.emp_code) && (!q || (w.name || "").toLowerCase().includes(q) || w.emp_code.includes(q)));
+    const ws = activeWorkers().filter((w) => !exclude.includes(w.emp_code) && matches(w, q));
     const rank = (w) => { const s = status(w.emp_code, S.date).k; return (s === "in" ? 0 : s === "future" || s === "pending" ? 1 : 2) + (sched.has(w.emp_code) ? 0.5 : 0); };
     ws.sort((a, b) => rank(a) - rank(b));
     grid.replaceChildren(...ws.map((w) => {
       const st = status(w.emp_code, S.date);
-      return h("button", { class: "pickbtn", onclick: async () => { close(); await onPick(w.emp_code); } }, w.name || w.emp_code,
+      return h("button", { class: "pickbtn", onclick: async () => { close(); await onPick(w.emp_code); } }, wname(w.emp_code),
         h("small", {}, (st.t || "—") + (sched.has(w.emp_code) ? " · 已有工作" : " · 没排工作")));
     }));
   };
@@ -544,7 +557,7 @@ function openPicker({ title, onPick, exclude = [] }) {
 }
 function workerChecks(selected) {
   const box = h("div", { class: "checks" });
-  for (const w of activeWorkers()) box.append(h("label", {}, h("input", { type: "checkbox", value: w.emp_code, checked: selected.includes(w.emp_code) }), (w.name || w.emp_code) + " (" + w.emp_code + ")"));
+  for (const w of activeWorkers()) box.append(h("label", {}, h("input", { type: "checkbox", value: w.emp_code, checked: selected.includes(w.emp_code) }), wname(w.emp_code) + " (" + w.emp_code + ")"));
   return box;
 }
 function openGroupEditor(g) {
