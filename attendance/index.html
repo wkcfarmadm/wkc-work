@@ -29,6 +29,9 @@ h1{margin:0;font-size:28px}
 .dot.warn{background:var(--amber)}.dot.bad{background:var(--red)}
 .stats{display:flex;flex-wrap:wrap;gap:6px 28px;margin:8px 0 14px;font-size:17px}
 .stats b{font-size:28px;margin-right:4px}
+.statbtn{min-height:44px;padding:2px 12px;border-radius:8px;border:1px solid transparent;background:transparent;font-size:17px;text-decoration:underline;text-decoration-color:#9DB0A4;text-underline-offset:4px}
+.statbtn:hover{background:#fff;border-color:#C3CFC7}
+.statbtn.on{background:#fff;border-color:var(--ink);text-decoration:none}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .tab{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid #9DB0A4;background:#fff;font-weight:600}
 .tab[aria-selected=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -82,7 +85,7 @@ table.wl th{background:var(--ink);color:#fff;font-weight:600}
 .login{max-width:380px;margin:12vh auto;padding:28px;display:flex;flex-direction:column;gap:16px}
 .err{color:var(--red);font-weight:600}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;z-index:20}
-@media (max-width:700px){.grouprow,.taskrow{grid-template-columns:1fr}.gname{border-right:0;border-bottom:1px solid var(--line)}.chip{min-width:46%}.side{position:static;max-height:none}}
+@media (max-width:700px){.grouprow,.taskrow{grid-template-columns:1fr}.gname{border-right:0;border-bottom:1px solid var(--line)}.chip{min-width:46%}.side{position:static;max-height:none;order:-1}.side:not(.open){display:none}}
 </style>
 </head>
 <body>
@@ -301,24 +304,34 @@ function renderSync() {
   if (ageMin > 3) { dot.className = "dot warn"; txt.textContent = "同步停了，最后 " + hm(s.last_sync_at) + "（检查电脑和 ZKBio Time）"; return; }
   dot.className = "dot"; txt.textContent = "打卡已同步 " + hm(s.last_sync_at);
 }
+function statLists(date) {
+  const sched = scheduledOn(date);
+  const L = { in: [], absent: [], out: [], need: [] };
+  for (const [code, w] of S.workers) {
+    if (w.active === false) continue;
+    const st = status(code, date).k;
+    if (st === "in") L.in.push(code);
+    else if (st === "out") L.out.push(code);
+    else if ((st === "absent" || st === "nofill") && sched.has(code)) L.absent.push(code);
+    if (st === "absent" && sched.has(code)) L.need.push(code);
+  }
+  const byName = (a, b) => wname(a).localeCompare(wname(b));
+  Object.values(L).forEach((x) => x.sort(byName));
+  return L;
+}
+const STAT_LABEL = { in: "在上班", absent: "已排的人没打卡", out: "走了", need: "位子要处理" };
 function renderStats() {
   const el = $("stats"); el.replaceChildren();
   const date = S.date; const sched = scheduledOn(date);
   if (date > todayStr()) { el.append(h("span", {}, prettyDate(date) + " · 已排 ", h("b", {}, sched.size), " 人")); return; }
-  let inN = 0, out = 0, absent = 0, need = 0;
-  for (const [code, w] of S.workers) {
-    if (w.active === false) continue;
-    const st = status(code, date).k;
-    if (st === "in") inN++; else if (st === "out") out++; else if (st === "absent" || st === "nofill") { if (sched.has(code)) absent++; }
-    if (st === "absent" && sched.has(code)) need++;
-  }
-  el.append(
-    h("span", {}, h("b", {}, inN), "人在上班"),
-    h("span", { style: "color:var(--red)" }, h("b", {}, absent), "个已排的人没打卡"),
-    h("span", {}, h("b", {}, out), "人走了"),
-    h("span", {}, h("b", {}, need), "个位子要处理"),
-    h("span", { class: "mut", style: "align-self:center" }, prettyDate(date)),
-  );
+  const L = statLists(date);
+  const mk = (k, label, color) => h("button", {
+    class: "statbtn" + (S.sel && S.sel.ctx.type === "stat" && S.sel.ctx.kind === k ? " on" : ""),
+    style: color ? "color:" + color : null,
+    onclick: () => { S.sel = { key: "stat:" + k, ctx: { type: "stat", kind: k } }; renderStats(); renderMain(); renderSide(); if (window.innerWidth < 700) $("stats").scrollIntoView({ behavior: "smooth" }); },
+  }, h("b", {}, L[k].length), label);
+  el.append(mk("in", "人在上班"), mk("absent", "个已排的人没打卡", "var(--red)"), mk("out", "人走了"), mk("need", "个位子要处理"),
+    h("span", { class: "mut", style: "align-self:center" }, prettyDate(date)));
 }
 function renderTabs() {
   const el = $("tabs"); el.replaceChildren();
@@ -336,7 +349,7 @@ function chipFor(m, ctx) {
   else if (m.replaces && (st.k === "in" || st.k === "future" || st.k === "pending")) { cls += " sub"; sub = "顶替 " + wname(m.replaces) + (st.t ? " · " + st.t : ""); }
   const key = ctx.type + ":" + ctx.id + ":" + m.emp;
   if (S.sel && S.sel.key === key) cls += " sel";
-  return h("button", { class: cls, onclick: () => { S.sel = { key, ctx, emp: m.emp }; renderMain(); renderSide(); } },
+  return h("button", { class: cls, onclick: () => { S.sel = { key, ctx, emp: m.emp }; renderMain(); renderSide(); showSideOnPhone(); } },
     h("span", { class: "nm" }, wname(m.emp)), h("span", { class: "sb" }, sub || (m.replaces ? "顶替 " + wname(m.replaces) : "")));
 }
 function renderMain() {
@@ -409,7 +422,7 @@ function renderWorkers(el) {
       const st = status(w.emp_code, S.date);
       tb.append(h("tr", {},
         h("td", {}, w.emp_code),
-        h("td", {}, h("button", { class: "btn link", style: "padding:0;min-height:36px", onclick: () => { S.sel = { key: "w:" + w.emp_code, ctx: { type: "worker" }, emp: w.emp_code }; renderSide(); } }, w.name || "(没名字)")),
+        h("td", {}, h("button", { class: "btn link", style: "padding:0;min-height:36px", onclick: () => { S.sel = { key: "w:" + w.emp_code, ctx: { type: "worker" }, emp: w.emp_code }; renderSide(); showSideOnPhone(); } }, w.name || "(没名字)")),
         h("td", {}, st.t || "—"),
         h("td", {}, h("button", { class: "switch" + (w.active !== false ? " on" : ""), "aria-pressed": w.active !== false ? "true" : "false",
           onclick: () => run(sb.from("workers").update({ active: w.active === false }).eq("emp_code", w.emp_code), (w.name || w.emp_code) + (w.active === false ? " 设为 Active" : " 设为 Not active")) }, w.active !== false ? "Active" : "Not active"))));
@@ -423,8 +436,10 @@ function renderWorkers(el) {
     h("span", { class: "mut" }, "Not active 的人不会出现在固定名单和选人列表")), box);
   box.append(table); draw();
 }
+function showSideOnPhone() { if (window.innerWidth < 700) $("sidePanel").scrollIntoView({ behavior: "smooth", block: "start" }); }
 function renderSide() {
   const el = $("sidePanel"); el.replaceChildren();
+  el.classList.toggle("open", !!S.sel);
   const sel = S.sel;
   if (!sel) {
     el.append(h("h2", {}, "怎么用"),
@@ -438,6 +453,19 @@ function renderSide() {
         h("span", { class: "sw", style: "background:var(--bluebg);border-color:var(--blue)" }), h("span", {}, "顶替别人"),
         h("span", { class: "sw", style: "background:#FFF1F1;border:2px dashed var(--red)" }), h("span", {}, "空位")),
       h("p", { class: "mut", style: "margin:0" }, "上班/走了：当天打卡单数次 = 在上班，双数次 = 走了。"));
+    return;
+  }
+  if (sel.ctx.type === "stat") {
+    const L = statLists(S.date)[sel.ctx.kind] || [];
+    el.append(h("h2", {}, L.length + " " + STAT_LABEL[sel.ctx.kind]), h("div", { class: "mut" }, prettyDate(S.date) + " · 点名字看他的工作"));
+    const box = h("div", { class: "list" });
+    if (!L.length) box.append(h("div", { class: "mut" }, "没有人"));
+    for (const code of L) {
+      const jobs = jobsOf(code, S.date);
+      box.append(h("button", { class: "pickbtn", onclick: () => { S.sel = { key: "w:" + code, ctx: { type: "worker", back: sel.ctx.kind }, emp: code }; renderStats(); renderSide(); } },
+        wname(code), h("small", {}, status(code, S.date).t + " · " + (jobs.length ? jobs.map((j) => j.label.split(" › ").pop()).join("、") : "没排工作"))));
+    }
+    el.append(box, h("button", { class: "btn link", onclick: () => { S.sel = null; renderStats(); renderSide(); } }, "关闭"));
     return;
   }
   const emp = sel.emp; const st = status(emp, S.date);
@@ -479,7 +507,9 @@ function renderSide() {
   if (pending.length) { any = true; list.append(h("div", { style: "border-left:4px dashed #9DB0A4;padding:2px 10px" }, h("div", { style: "font-weight:700" }, "待排（还没日期）"), ...pending.map((t) => h("div", { class: "mut" }, t.title)))); }
   if (!any) list.append(h("div", { class: "mut" }, "接下来 3 个星期没有排工作"));
   el.append(list);
-  if (ctx.type === "worker") el.append(h("button", { class: "btn link", onclick: () => { S.sel = null; renderSide(); } }, "关闭"));
+  if (ctx.type === "worker") el.append(h("div", { class: "row" },
+    ctx.back ? h("button", { class: "btn small", onclick: () => { S.sel = { key: "stat:" + ctx.back, ctx: { type: "stat", kind: ctx.back } }; renderStats(); renderSide(); } }, "‹ 回到名单") : null,
+    h("button", { class: "btn link", onclick: () => { S.sel = null; renderStats(); renderSide(); } }, "关闭")));
 }
 
 // ---------- modals ----------
