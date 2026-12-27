@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>排工板</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--ink:#14261B;--mute:#45584C;--line:#D5DED8;--bg:#E9EEEA;--card:#fff;--red:#C21D1D;--redbg:#C21D1D;--grey:#4B5650;--blue:#1D4ED8;--bluebg:#DCE8FF;--green:#1F8A4C;--amber:#B45309}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;font-size:16px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.hidden{display:none!important}
+.wrap{max-width:1500px;margin:0 auto;padding:16px}
+.btn{min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--ink);background:#fff;font-weight:600}
+.btn.primary{background:var(--ink);color:#fff}
+.btn.small{min-height:36px;padding:0 10px;font-size:14px}
+.btn.link{border:0;background:transparent;text-decoration:underline;font-weight:500}
+.btn.danger{border-color:var(--red);color:var(--red)}
+.top{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:12px}
+h1{margin:0;font-size:28px}
+.datebar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.datebar input{min-height:44px;border:1px solid #9DB0A4;border-radius:8px;padding:0 10px;background:#fff}
+.sync{display:flex;align-items:center;gap:8px;font-size:14px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--green);flex:none}
+.dot.warn{background:var(--amber)}.dot.bad{background:var(--red)}
+.stats{display:flex;flex-wrap:wrap;gap:6px 28px;margin:8px 0 14px;font-size:17px}
+.stats b{font-size:28px;margin-right:4px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid #9DB0A4;background:#fff;font-weight:600}
+.tab[aria-selected=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tab .k{font-size:12px;font-weight:500;opacity:.8;margin-left:6px}
+.card{background:var(--card);border:1px solid #C3CFC7;border-radius:12px}
+.grouprow{display:grid;grid-template-columns:200px 1fr;border-bottom:1px solid var(--line)}
+.grouprow:last-child{border-bottom:0}
+.gname{padding:12px 14px;border-right:1px solid var(--line)}
+.gname .n{font-size:19px;font-weight:700}
+.gname .c{font-size:14px;color:var(--mute);margin-top:2px}
+.gname .acts{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.cells{padding:8px;display:flex;flex-wrap:wrap;gap:8px;align-content:flex-start}
+.chip{min-width:132px;min-height:58px;padding:6px 10px;border-radius:8px;border:1px solid #9DB0A4;background:#fff;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:1px}
+.chip .nm{font-weight:700;font-size:16px;line-height:1.2}
+.chip .sb{font-size:13px;line-height:1.3}
+.chip.absent{background:var(--redbg);border-color:var(--redbg);color:#fff}
+.chip.out{background:var(--grey);border-color:var(--grey);color:#fff}
+.chip.sub{background:var(--bluebg);border-color:var(--blue);color:#12306E}
+.chip.nofill{background:#F3E4E4;border:1px dashed var(--red);color:#7A1010}
+.chip.empty{background:#FFF1F1;border:2px dashed var(--red);color:#A01414}
+.chip.add{border:1px dashed #6B7F72;color:var(--mute);min-width:90px;align-items:center}
+.chip.sel{box-shadow:0 0 0 3px var(--blue)}
+.taskrow{display:grid;grid-template-columns:200px 1fr;border-top:1px dashed var(--line);background:#FAFCFA}
+.empty-note{padding:18px;color:var(--mute)}
+.layout{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.main{flex:999 1 720px;min-width:0}
+.side{flex:1 1 320px;min-width:0;position:sticky;top:12px;padding:16px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 24px);overflow:auto}
+.side h2{margin:0;font-size:22px}
+.side h3{margin:4px 0 0;font-size:16px}
+.mut{color:var(--mute);font-size:14px}
+.list{display:flex;flex-direction:column;gap:6px}
+.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.pickbtn{min-height:44px;border-radius:8px;border:1px solid #9DB0A4;background:#fff;text-align:left;padding:4px 10px}
+.pickbtn small{display:block;color:var(--mute);font-size:12px}
+.legend{display:grid;grid-template-columns:40px 1fr;gap:8px 10px;align-items:center;font-size:14px}
+.legend span.sw{height:22px;border-radius:5px;border:1px solid #9DB0A4}
+.modalbg{position:fixed;inset:0;background:rgba(20,38,27,.45);display:flex;align-items:center;justify-content:center;padding:12px;z-index:10}
+.modal{background:#fff;border-radius:12px;max-width:720px;width:100%;max-height:92vh;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-weight:600;font-size:15px}
+.field input,.field select,.field textarea{min-height:44px;border:1px solid #9DB0A4;border-radius:8px;padding:6px 10px;background:#fff}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:4px;max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px}
+.checks label{display:flex;gap:8px;align-items:center;min-height:36px;padding:2px 6px;border-radius:6px}
+.checks label:hover{background:#F1F5F2}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+table.wl{width:100%;border-collapse:separate;border-spacing:0}
+table.wl th,table.wl td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}
+table.wl th{background:var(--ink);color:#fff;font-weight:600}
+.switch{min-height:36px;min-width:92px;border-radius:999px;border:1px solid #9DB0A4;background:#fff;font-weight:600}
+.switch.on{background:var(--green);color:#fff;border-color:var(--green)}
+.login{max-width:380px;margin:12vh auto;padding:28px;display:flex;flex-direction:column;gap:16px}
+.err{color:var(--red);font-weight:600}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;z-index:20}
+@media (max-width:700px){.grouprow,.taskrow{grid-template-columns:1fr}.gname{border-right:0;border-bottom:1px solid var(--line)}.chip{min-width:46%}.side{position:static;max-height:none}}
+</style>
+</head>
+<body>
+
+<div id="loginView" class="card login hidden">
+  <h1>排工板</h1>
+  <div class="field">
+    <label for="pw">密码</label>
+    <input id="pw" type="password" autocomplete="current-password">
+  </div>
+  <button id="loginBtn" class="btn primary">进入</button>
+  <div id="loginErr" class="err" role="alert"></div>
+</div>
+
+<div id="appView" class="wrap hidden">
+  <div class="top">
+    <div class="row" style="gap:16px">
+      <h1>排工板</h1>
+      <div class="datebar">
+        <button class="btn small" id="prevDay" aria-label="前一天">‹</button>
+        <input type="date" id="dateInput" aria-label="日期">
+        <button class="btn small" id="nextDay" aria-label="后一天">›</button>
+        <button class="btn small" id="todayBtn">今天</button>
+      </div>
+    </div>
+    <div class="row">
+      <div class="sync" id="syncBox"><span class="dot" id="syncDot"></span><span id="syncText">连接中…</span></div>
+      <button class="btn small" id="settingsBtn">设置</button>
+      <button class="btn small link" id="logoutBtn">登出</button>
+    </div>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="layout">
+    <div class="main" id="mainArea"></div>
+    <aside class="card side" id="sidePanel"></aside>
+  </div>
+</div>
+
+<div id="modalRoot"></div>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script>
+const SUPABASE_URL = "https://dadejlalwdpamzjyfljr.supabase.co";
+const SUPABASE_KEY = "sb_publishable_dWHmUuTPZGHpQ69gVd5wqg_OMzRJS_0";
+const BOARD_EMAIL = "board@attendance.local";
+const TZ = "Asia/Kuala_Lumpur";
+
+const sb = window.__MOCK_SB__ || supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ---------- small helpers ----------
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "text") el.textContent = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+  return el;
+}
+function todayStr() { return new Date().toLocaleDateString("en-CA", { timeZone: TZ }); }
+function nowHM() { return new Date().toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }); }
+function addDays(d, n) { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+function hm(ts) { return new Date(ts).toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }); }
+function dayName(d) { return ["日","一","二","三","四","五","六"][new Date(d + "T00:00:00Z").getUTCDay()]; }
+function prettyDate(d) { const [y, m, dd] = d.split("-"); return `${+m}月${+dd}日 星期${dayName(d)}`; }
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.remove("hidden"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), 2600); }
+async function run(p, okMsg) {
+  const { error } = await p;
+  if (error) { toast("出错了：" + error.message); throw error; }
+  if (okMsg) toast(okMsg);
+  scheduleReload();
+}
+
+// ---------- state ----------
+const S = {
+  date: todayStr(), tab: null, sel: null,
+  workers: new Map(), cats: [], groups: [], members: [], plans: [], planWorkers: [],
+  tasks: [], taskWorkers: [], noFill: [], punchesByDate: new Map(), settings: {}, sync: null,
+};
+
+async function loadAll() {
+  const from = [S.date, todayStr()].sort()[0];
+  const q = (t) => sb.from(t).select("*");
+  const [w, c, g, gm, dp, dpw, t, tw, nf, st, sy] = await Promise.all([
+    q("workers").order("emp_code"),
+    q("categories").order("sort_order"),
+    q("groups").order("sort_order"),
+    q("group_members"),
+    q("day_plans").gte("work_date", from),
+    q("day_plan_workers").gte("work_date", from),
+    sb.from("tasks").select("*").or(`work_date.is.null,work_date.gte.${from}`).order("id"),
+    q("task_workers"),
+    q("no_fill").gte("work_date", from),
+    q("settings"),
+    q("sync_status"),
+  ]);
+  const err = [w, c, g, gm, dp, dpw, t, tw, nf, st, sy].find((r) => r.error);
+  if (err) { toast("读取失败：" + err.error.message); return; }
+  S.workers = new Map(w.data.map((x) => [x.emp_code, x]));
+  S.cats = c.data; S.groups = g.data; S.members = gm.data; S.plans = dp.data; S.planWorkers = dpw.data;
+  S.tasks = t.data; S.taskWorkers = tw.data; S.noFill = nf.data;
+  S.settings = Object.fromEntries(st.data.map((x) => [x.key, x.value]));
+  S.sync = sy.data[0] || null;
+  S.punchesByDate = new Map();
+  await loadPunches(todayStr());
+  if (S.date !== todayStr()) await loadPunches(S.date);
+  if (!S.tab || !(S.cats.some((x) => "c" + x.id === S.tab) || ["backlog", "workers"].includes(S.tab))) S.tab = S.cats[0] ? "c" + S.cats[0].id : "workers";
+  render();
+}
+async function loadPunches(d) {
+  const start = new Date(d + "T00:00:00+08:00").toISOString();
+  const end = new Date(addDays(d, 1) + "T00:00:00+08:00").toISOString();
+  const { data, error } = await sb.from("punches").select("emp_code,punch_time").gte("punch_time", start).lt("punch_time", end).order("punch_time");
+  if (error) return;
+  const m = new Map();
+  for (const p of data) { if (!m.has(p.emp_code)) m.set(p.emp_code, []); m.get(p.emp_code).push(p.punch_time); }
+  S.punchesByDate.set(d, m);
+}
+
+// ---------- rules ----------
+function wname(code) { const w = S.workers.get(code); return w ? (w.name || code) : code; }
+function isMainGroup(g) { const c = S.cats.find((x) => x.id === g.category_id); return c && c.kind === "main"; }
+function planFor(date, groupId) { return S.plans.find((p) => p.work_date === date && p.group_id === groupId); }
+function teamFor(group, date) {
+  if (planFor(date, group.id)) return S.planWorkers.filter((x) => x.work_date === date && x.group_id === group.id).map((x) => ({ emp: x.emp_code, replaces: x.replaces }));
+  if (!isMainGroup(group)) return [];
+  return S.members.filter((m) => m.group_id === group.id && S.workers.get(m.emp_code)?.active !== false).map((m) => ({ emp: m.emp_code, replaces: null }));
+}
+function tasksOn(date, groupId) { return S.tasks.filter((t) => t.work_date === date && (groupId == null || t.group_id === groupId)); }
+function taskTeam(task) { return S.taskWorkers.filter((x) => x.task_id === task.id).map((x) => ({ emp: x.emp_code, replaces: x.replaces })); }
+function status(emp, date) {
+  const today = todayStr();
+  if (date > today) return { k: "future", t: "" };
+  const list = (S.punchesByDate.get(date) || new Map()).get(emp) || [];
+  if (list.length === 0) {
+    const cutoff = S.settings.absent_after || "07:30";
+    const late = date < today || nowHM() >= cutoff;
+    if (!late) return { k: "pending", t: "还没打卡" };
+    if (S.noFill.some((n) => n.work_date === date && n.emp_code === emp)) return { k: "nofill", t: "没打卡，不补" };
+    return { k: "absent", t: "没打卡" };
+  }
+  if (list.length % 2 === 1) return { k: "in", t: "上班 " + hm(list[0]) };
+  return { k: "out", t: "走了 " + hm(list[list.length - 1]) };
+}
+function scheduledOn(date) {
+  const set = new Set();
+  for (const g of S.groups.filter((x) => x.active)) teamFor(g, date).forEach((m) => set.add(m.emp));
+  for (const t of tasksOn(date)) taskTeam(t).forEach((m) => set.add(m.emp));
+  return set;
+}
+function jobsOf(emp, date) {
+  const out = [];
+  for (const g of S.groups.filter((x) => x.active)) {
+    const m = teamFor(g, date).find((x) => x.emp === emp);
+    if (m) out.push({ label: catName(g) + " › " + g.name, replaces: m.replaces });
+  }
+  for (const t of tasksOn(date)) {
+    const m = taskTeam(t).find((x) => x.emp === emp);
+    if (m) { const g = S.groups.find((x) => x.id === t.group_id); out.push({ label: (g ? catName(g) + " › " + g.name + " · " : "") + t.title, replaces: m.replaces }); }
+  }
+  return out;
+}
+function catName(g) { return (S.cats.find((c) => c.id === g.category_id) || {}).name || ""; }
+
+// ---------- writes ----------
+async function ensurePlan(date, group) {
+  if (planFor(date, group.id)) return;
+  const team = teamFor(group, date);
+  await run(sb.from("day_plans").upsert({ work_date: date, group_id: group.id }));
+  const rows = team.map((m) => ({ work_date: date, group_id: group.id, emp_code: m.emp, replaces: m.replaces }));
+  if (rows.length) await run(sb.from("day_plan_workers").upsert(rows));
+  // keep local copy in step so the next write in the same action sees it
+  S.plans.push({ work_date: date, group_id: group.id });
+  S.planWorkers.push(...rows);
+}
+async function groupAdd(date, group, emp, replaces) {
+  await ensurePlan(date, group);
+  const row = { work_date: date, group_id: group.id, emp_code: emp, replaces: replaces || null };
+  await run(sb.from("day_plan_workers").upsert(row));
+  S.planWorkers = S.planWorkers.filter((x) => !(x.work_date === date && x.group_id === group.id && x.emp_code === emp)).concat(row);
+  scheduleReload();
+}
+async function groupRemove(date, group, emp) {
+  await ensurePlan(date, group);
+  await run(sb.from("day_plan_workers").delete().match({ work_date: date, group_id: group.id, emp_code: emp }));
+  S.planWorkers = S.planWorkers.filter((x) => !(x.work_date === date && x.group_id === group.id && x.emp_code === emp));
+  scheduleReload();
+}
+async function taskAdd(task, emp, replaces) {
+  const row = { task_id: task.id, emp_code: emp, replaces: replaces || null };
+  await run(sb.from("task_workers").upsert(row));
+  S.taskWorkers = S.taskWorkers.filter((x) => !(x.task_id === task.id && x.emp_code === emp)).concat(row);
+  scheduleReload();
+}
+async function taskRemove(task, emp) {
+  await run(sb.from("task_workers").delete().match({ task_id: task.id, emp_code: emp }));
+  S.taskWorkers = S.taskWorkers.filter((x) => !(x.task_id === task.id && x.emp_code === emp));
+  scheduleReload();
+}
+
+// ---------- render ----------
+function render() {
+  $("dateInput").value = S.date;
+  renderSync(); renderStats(); renderTabs(); renderMain(); renderSide();
+}
+function renderSync() {
+  const s = S.sync; const dot = $("syncDot"); const txt = $("syncText");
+  if (!s || !s.last_sync_at) { dot.className = "dot bad"; txt.textContent = "还没收到同步"; return; }
+  const ageMin = (Date.now() - new Date(s.last_sync_at).getTime()) / 60000;
+  if (s.last_error) { dot.className = "dot bad"; txt.textContent = "同步出错：" + s.last_error.slice(0, 60); return; }
+  if (ageMin > 3) { dot.className = "dot warn"; txt.textContent = "同步停了，最后 " + hm(s.last_sync_at) + "（检查电脑和 ZKBio Time）"; return; }
+  dot.className = "dot"; txt.textContent = "打卡已同步 " + hm(s.last_sync_at);
+}
+function renderStats() {
+  const el = $("stats"); el.replaceChildren();
+  const date = S.date; const sched = scheduledOn(date);
+  if (date > todayStr()) { el.append(h("span", {}, prettyDate(date) + " · 已排 ", h("b", {}, sched.size), " 人")); return; }
+  let inN = 0, out = 0, absent = 0, need = 0;
+  for (const [code, w] of S.workers) {
+    if (w.active === false) continue;
+    const st = status(code, date).k;
+    if (st === "in") inN++; else if (st === "out") out++; else if (st === "absent" || st === "nofill") { if (sched.has(code)) absent++; }
+    if (st === "absent" && sched.has(code)) need++;
+  }
+  el.append(
+    h("span", {}, h("b", {}, inN), "人在上班"),
+    h("span", { style: "color:var(--red)" }, h("b", {}, absent), "个已排的人没打卡"),
+    h("span", {}, h("b", {}, out), "人走了"),
+    h("span", {}, h("b", {}, need), "个位子要处理"),
+    h("span", { class: "mut", style: "align-self:center" }, prettyDate(date)),
+  );
+}
+function renderTabs() {
+  const el = $("tabs"); el.replaceChildren();
+  const mk = (id, label, k) => h("button", { class: "tab", role: "tab", "aria-selected": S.tab === id ? "true" : "false", onclick: () => { S.tab = id; S.sel = null; render(); } }, label, k ? h("span", { class: "k" }, k) : null);
+  for (const c of S.cats) el.append(mk("c" + c.id, c.name, c.kind === "main" ? "主工" : "副工"));
+  const backlog = S.tasks.filter((t) => !t.work_date && !t.done).length;
+  el.append(mk("backlog", "待排工作", backlog ? backlog + "" : ""), mk("workers", "工人名单"));
+}
+function chipFor(m, ctx) {
+  const st = status(m.emp, S.date);
+  let cls = "chip", sub = st.t;
+  if (st.k === "absent") cls += " absent";
+  else if (st.k === "nofill") cls += " nofill";
+  else if (st.k === "out") cls += " out";
+  else if (m.replaces && (st.k === "in" || st.k === "future" || st.k === "pending")) { cls += " sub"; sub = "顶替 " + wname(m.replaces) + (st.t ? " · " + st.t : ""); }
+  const key = ctx.type + ":" + ctx.id + ":" + m.emp;
+  if (S.sel && S.sel.key === key) cls += " sel";
+  return h("button", { class: cls, onclick: () => { S.sel = { key, ctx, emp: m.emp }; renderMain(); renderSide(); } },
+    h("span", { class: "nm" }, wname(m.emp)), h("span", { class: "sb" }, sub || (m.replaces ? "顶替 " + wname(m.replaces) : "")));
+}
+function renderMain() {
+  const el = $("mainArea"); el.replaceChildren();
+  if (S.tab === "workers") return renderWorkers(el);
+  if (S.tab === "backlog") return renderBacklog(el);
+  const cat = S.cats.find((c) => "c" + c.id === S.tab); if (!cat) return;
+  const groups = S.groups.filter((g) => g.category_id === cat.id && g.active);
+  const card = h("div", { class: "card" });
+  if (!groups.length) card.append(h("div", { class: "empty-note" }, "这里还没有小组。按下面的「+ 加小组」。"));
+  for (const g of groups) {
+    const main = cat.kind === "main";
+    if (main) {
+      const team = teamFor(g, S.date);
+      const present = team.filter((m) => ["in", "future", "pending"].includes(status(m.emp, S.date).k)).length;
+      const changed = !!planFor(S.date, g.id);
+      const cells = h("div", { class: "cells" }, team.map((m) => chipFor(m, { type: "group", id: g.id })),
+        h("button", { class: "chip add", onclick: () => openPicker({ title: "加人到 " + g.name, onPick: (emp) => groupAdd(S.date, g, emp) }) }, "+ 加人"));
+      card.append(h("div", { class: "grouprow" },
+        h("div", { class: "gname" }, h("div", { class: "n" }, g.name),
+          h("div", { class: "c" }, `到 ${present} / ${team.length} 人` + (g.target_count ? ` · 订 ${g.target_count} 人` : "") + (changed ? " · 今天有改动" : "")),
+          h("div", { class: "acts" },
+            h("button", { class: "btn small", onclick: () => openGroupEditor(g) }, "固定名单"),
+            changed ? h("button", { class: "btn small link", onclick: async () => { if (confirm("把 " + g.name + " 这一天的改动还原成固定名单？")) await run(sb.from("day_plans").delete().match({ work_date: S.date, group_id: g.id }), "已还原"); } }, "还原") : null)),
+        cells));
+    } else {
+      card.append(h("div", { class: "grouprow" },
+        h("div", { class: "gname" }, h("div", { class: "n" }, g.name), h("div", { class: "c" }, tasksOn(S.date, g.id).length + " 份工"),
+          h("div", { class: "acts" }, h("button", { class: "btn small", onclick: () => openTaskEditor({ group_id: g.id, work_date: S.date }) }, "+ 新工作"), h("button", { class: "btn small link", onclick: () => openGroupEditor(g) }, "改小组"))),
+        h("div", { class: "cells" }, tasksOn(S.date, g.id).length ? null : h("span", { class: "mut", style: "padding:10px" }, "这天没有工作"))));
+    }
+    for (const t of tasksOn(S.date, g.id)) card.append(taskRow(t));
+  }
+  el.append(card, h("div", { class: "row", style: "margin-top:10px" },
+    h("button", { class: "btn", onclick: () => openGroupEditor({ category_id: cat.id }) }, "+ 加小组"),
+    h("button", { class: "btn", onclick: () => openTaskEditor({ group_id: groups[0]?.id, work_date: S.date }) }, "+ 新工作")));
+}
+function taskRow(t) {
+  const team = taskTeam(t);
+  const cells = h("div", { class: "cells" }, team.map((m) => chipFor(m, { type: "task", id: t.id })));
+  for (let i = team.length; i < t.headcount; i++) cells.append(h("button", { class: "chip empty", onclick: () => openPicker({ title: "补人到 " + t.title, onPick: (emp) => taskAdd(t, emp) }) }, h("span", { class: "nm" }, "空位"), h("span", { class: "sb" }, "按这里选人")));
+  if (team.length >= t.headcount) cells.append(h("button", { class: "chip add", onclick: () => openPicker({ title: "加人到 " + t.title, onPick: (emp) => taskAdd(t, emp) }) }, "+ 加人"));
+  return h("div", { class: "taskrow" },
+    h("div", { class: "gname" }, h("div", { class: "n", style: "font-size:17px" }, "↳ " + t.title), h("div", { class: "c" }, `${team.length} / ${t.headcount} 人` + (t.note ? " · " + t.note : "")),
+      h("div", { class: "acts" }, h("button", { class: "btn small", onclick: () => openTaskEditor(t) }, "改"))),
+    cells);
+}
+function renderBacklog(el) {
+  const list = S.tasks.filter((t) => !t.work_date && !t.done);
+  const card = h("div", { class: "card" });
+  if (!list.length) card.append(h("div", { class: "empty-note" }, "没有待排的工作。按「+ 新工作」，日期留空，就会放到这里。"));
+  for (const t of list) card.append(taskRow(t));
+  el.append(h("p", { class: "mut", style: "margin:0 0 8px" }, "还没定日期的工作。按「改」选日期和人。"), card,
+    h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn", onclick: () => openTaskEditor({ work_date: null }) }, "+ 新工作")));
+}
+function renderWorkers(el) {
+  const box = h("div", { class: "card", style: "overflow-x:auto" });
+  const search = h("input", { type: "search", placeholder: "找名字或号码", style: "min-height:44px;border:1px solid #9DB0A4;border-radius:8px;padding:0 10px;width:100%;max-width:320px", value: S.wsearch || "" });
+  const filterSel = h("select", { style: "min-height:44px;border:1px solid #9DB0A4;border-radius:8px;padding:0 10px" },
+    h("option", { value: "all" }, "全部"), h("option", { value: "on" }, "只看 Active"), h("option", { value: "off" }, "只看 Not active"));
+  filterSel.value = S.wfilter || "all";
+  const draw = () => {
+    S.wsearch = search.value; S.wfilter = filterSel.value;
+    const q = search.value.trim().toLowerCase();
+    const rows = [...S.workers.values()].filter((w) => (!q || (w.name || "").toLowerCase().includes(q) || w.emp_code.includes(q)) &&
+      (filterSel.value === "all" || (filterSel.value === "on") === (w.active !== false)));
+    rows.sort((a, b) => (b.active !== false) - (a.active !== false) || (+a.emp_code || 0) - (+b.emp_code || 0));
+    const tb = h("tbody");
+    for (const w of rows) {
+      const st = status(w.emp_code, S.date);
+      tb.append(h("tr", {},
+        h("td", {}, w.emp_code),
+        h("td", {}, h("button", { class: "btn link", style: "padding:0;min-height:36px", onclick: () => { S.sel = { key: "w:" + w.emp_code, ctx: { type: "worker" }, emp: w.emp_code }; renderSide(); } }, w.name || "(没名字)")),
+        h("td", {}, st.t || "—"),
+        h("td", {}, h("button", { class: "switch" + (w.active !== false ? " on" : ""), "aria-pressed": w.active !== false ? "true" : "false",
+          onclick: () => run(sb.from("workers").update({ active: w.active === false }).eq("emp_code", w.emp_code), (w.name || w.emp_code) + (w.active === false ? " 设为 Active" : " 设为 Not active")) }, w.active !== false ? "Active" : "Not active"))));
+    }
+    table.replaceChildren(h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "号码"), h("th", { scope: "col" }, "名字"), h("th", { scope: "col" }, "今天"), h("th", { scope: "col" }, "状态"))), tb);
+    count.textContent = rows.length + " 人";
+  };
+  const table = h("table", { class: "wl" }); const count = h("span", { class: "mut" });
+  search.addEventListener("input", draw); filterSel.addEventListener("change", draw);
+  el.append(h("div", { class: "row", style: "margin-bottom:10px" }, search, filterSel, count,
+    h("span", { class: "mut" }, "Not active 的人不会出现在固定名单和选人列表")), box);
+  box.append(table); draw();
+}
+function renderSide() {
+  const el = $("sidePanel"); el.replaceChildren();
+  const sel = S.sel;
+  if (!sel) {
+    el.append(h("h2", {}, "怎么用"),
+      h("p", { class: "mut", style: "margin:0" }, "点格子可以换人、不补、或看这个工人等下和以后的工作。点「工人名单」可以设 Active / Not active。"),
+      h("h3", {}, "格子颜色"),
+      h("div", { class: "legend" },
+        h("span", { class: "sw", style: "background:#fff" }), h("span", {}, "已打卡，在上班"),
+        h("span", { class: "sw", style: "background:var(--red);border-color:var(--red)" }), h("span", {}, "没打卡（" + (S.settings.absent_after || "07:30") + " 后）"),
+        h("span", { class: "sw", style: "background:#F3E4E4;border:1px dashed var(--red)" }), h("span", {}, "没打卡，决定不补"),
+        h("span", { class: "sw", style: "background:var(--grey);border-color:var(--grey)" }), h("span", {}, "走了"),
+        h("span", { class: "sw", style: "background:var(--bluebg);border-color:var(--blue)" }), h("span", {}, "顶替别人"),
+        h("span", { class: "sw", style: "background:#FFF1F1;border:2px dashed var(--red)" }), h("span", {}, "空位")),
+      h("p", { class: "mut", style: "margin:0" }, "上班/走了：当天打卡单数次 = 在上班，双数次 = 走了。"));
+    return;
+  }
+  const emp = sel.emp; const st = status(emp, S.date);
+  el.append(h("div", {}, h("h2", {}, wname(emp)), h("div", { class: "mut" }, "号码 " + emp + " · " + (st.t || prettyDate(S.date)))));
+  const ctx = sel.ctx;
+  if (ctx.type === "group" || ctx.type === "task") {
+    const group = ctx.type === "group" ? S.groups.find((g) => g.id === ctx.id) : null;
+    const task = ctx.type === "task" ? S.tasks.find((t) => t.id === ctx.id) : null;
+    if (!group && !task) { S.sel = null; return renderSide(); }
+    const where = group ? group.name : task.title;
+    const replace = () => openPicker({ title: "谁顶替 " + wname(emp) + "（" + where + "）？", exclude: [emp], onPick: async (np) => {
+      if (group) { await groupRemove(S.date, group, emp); await groupAdd(S.date, group, np, emp); } else { await taskRemove(task, emp); await taskAdd(task, np, emp); }
+      S.sel = null; toast(wname(np) + " 顶替 " + wname(emp));
+    } });
+    const nofill = S.noFill.some((n) => n.work_date === S.date && n.emp_code === emp);
+    el.append(h("div", { class: "list" },
+      h("button", { class: "btn primary", onclick: replace }, "换人顶替"),
+      (st.k === "absent" || st.k === "nofill") ? h("button", { class: "btn", onclick: () => nofill
+        ? run(sb.from("no_fill").delete().match({ work_date: S.date, emp_code: emp }), "取消不补")
+        : run(sb.from("no_fill").insert({ work_date: S.date, emp_code: emp }), "这个位子今天不补") }, nofill ? "取消「不补」" : "不补（今天工作少）") : null,
+      h("button", { class: "btn danger", onclick: async () => { if (group) await groupRemove(S.date, group, emp); else await taskRemove(task, emp); S.sel = null; toast("已从 " + where + " 移除（只限这一天）"); } }, group ? "这一天不排他在这里" : "从这份工移除"),
+      h("button", { class: "btn link", onclick: () => { S.sel = null; renderMain(); renderSide(); } }, "关闭")));
+  }
+  // jobs today and later
+  const punches = (S.punchesByDate.get(todayStr()) || new Map()).get(emp) || [];
+  el.append(h("h3", {}, "今天打卡"), h("div", { class: "mut" }, punches.length ? punches.map(hm).join("、") : "没有"));
+  el.append(h("h3", {}, "他的工作"));
+  const list = h("div", { class: "list" });
+  const start = [S.date, todayStr()].sort()[0];
+  let any = false;
+  for (let i = 0; i < 21; i++) {
+    const d = addDays(start, i); const jobs = jobsOf(emp, d);
+    if (!jobs.length) continue; any = true;
+    list.append(h("div", { style: "border-left:4px solid " + (d === todayStr() ? "var(--green)" : "#9DB0A4") + ";padding:2px 10px" },
+      h("div", { style: "font-weight:700" }, (d === todayStr() ? "今天 · " : "") + prettyDate(d)),
+      ...jobs.map((j) => h("div", { class: "mut" }, j.label + (j.replaces ? "（顶替 " + wname(j.replaces) + "）" : "")))));
+  }
+  const pending = S.tasks.filter((t) => !t.work_date && !t.done && taskTeam(t).some((m) => m.emp === emp));
+  if (pending.length) { any = true; list.append(h("div", { style: "border-left:4px dashed #9DB0A4;padding:2px 10px" }, h("div", { style: "font-weight:700" }, "待排（还没日期）"), ...pending.map((t) => h("div", { class: "mut" }, t.title)))); }
+  if (!any) list.append(h("div", { class: "mut" }, "接下来 3 个星期没有排工作"));
+  el.append(list);
+  if (ctx.type === "worker") el.append(h("button", { class: "btn link", onclick: () => { S.sel = null; renderSide(); } }, "关闭"));
+}
+
+// ---------- modals ----------
+function modal(title, body, actions) {
+  const root = $("modalRoot");
+  const close = () => root.replaceChildren();
+  const bg = h("div", { class: "modalbg", onclick: (e) => { if (e.target === bg) close(); } },
+    h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title }, h("h2", { style: "margin:0" }, title), body, h("div", { class: "row", style: "justify-content:flex-end" }, actions(close), h("button", { class: "btn", onclick: close }, "取消"))));
+  root.replaceChildren(bg);
+  const f = bg.querySelector("input,select,textarea"); if (f) f.focus();
+  return close;
+}
+function activeWorkers() { return [...S.workers.values()].filter((w) => w.active !== false).sort((a, b) => (a.name || "").localeCompare(b.name || "")); }
+function openPicker({ title, onPick, exclude = [] }) {
+  const sched = scheduledOn(S.date);
+  const search = h("input", { type: "search", placeholder: "找名字", "aria-label": "找名字" });
+  const grid = h("div", { class: "pick" });
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const ws = activeWorkers().filter((w) => !exclude.includes(w.emp_code) && (!q || (w.name || "").toLowerCase().includes(q) || w.emp_code.includes(q)));
+    const rank = (w) => { const s = status(w.emp_code, S.date).k; return (s === "in" ? 0 : s === "future" || s === "pending" ? 1 : 2) + (sched.has(w.emp_code) ? 0.5 : 0); };
+    ws.sort((a, b) => rank(a) - rank(b));
+    grid.replaceChildren(...ws.map((w) => {
+      const st = status(w.emp_code, S.date);
+      return h("button", { class: "pickbtn", onclick: async () => { close(); await onPick(w.emp_code); } }, w.name || w.emp_code,
+        h("small", {}, (st.t || "—") + (sched.has(w.emp_code) ? " · 已有工作" : " · 没排工作")));
+    }));
+  };
+  search.addEventListener("input", draw);
+  const close = modal(title, h("div", { style: "display:flex;flex-direction:column;gap:10px" }, h("div", { class: "mut" }, "已打卡、没排工作的人排在前面"), search, grid), () => null);
+  draw();
+}
+function workerChecks(selected) {
+  const box = h("div", { class: "checks" });
+  for (const w of activeWorkers()) box.append(h("label", {}, h("input", { type: "checkbox", value: w.emp_code, checked: selected.includes(w.emp_code) }), (w.name || w.emp_code) + " (" + w.emp_code + ")"));
+  return box;
+}
+function openGroupEditor(g) {
+  const isNew = !g.id; const cat = S.cats.find((c) => c.id === g.category_id); const main = cat && cat.kind === "main";
+  const name = h("input", { id: "gname", value: g.name || "" });
+  const target = h("input", { id: "gtarget", type: "number", min: "0", value: g.target_count ?? 0 });
+  const current = isNew ? [] : S.members.filter((m) => m.group_id === g.id).map((m) => m.emp_code);
+  const checks = workerChecks(current);
+  const body = h("div", { style: "display:flex;flex-direction:column;gap:12px" },
+    h("div", { class: "mut" }, (cat ? cat.name : "") + (main ? " · 主工：固定的人，每天自动排上去" : " · 副工")),
+    h("div", { class: "field" }, h("label", { for: "gname" }, "小组名字"), name),
+    main ? h("div", { class: "field" }, h("label", { for: "gtarget" }, "每次订几人"), target) : null,
+    main ? h("div", { class: "field" }, h("label", {}, "固定名单（打勾的人）"), checks) : null);
+  modal(isNew ? "加小组" : "改 " + g.name, body, (close) => [
+    !isNew ? h("button", { class: "btn danger", onclick: async () => { if (!confirm("停用小组 " + g.name + "？以前的记录会保留。")) return; await run(sb.from("groups").update({ active: false }).eq("id", g.id), "已停用"); close(); } }, "停用小组") : null,
+    h("button", { class: "btn primary", onclick: async () => {
+      const nm = name.value.trim(); if (!nm) return toast("请写小组名字");
+      let id = g.id;
+      if (isNew) {
+        const order = Math.max(0, ...S.groups.filter((x) => x.category_id === g.category_id).map((x) => x.sort_order)) + 1;
+        const { data, error } = await sb.from("groups").insert({ category_id: g.category_id, name: nm, target_count: +target.value || 0, sort_order: order }).select().single();
+        if (error) return toast("出错了：" + error.message); id = data.id;
+      } else await run(sb.from("groups").update({ name: nm, target_count: +target.value || 0 }).eq("id", id));
+      if (main) {
+        const picked = [...checks.querySelectorAll("input:checked")].map((x) => x.value);
+        const del = current.filter((c) => !picked.includes(c)); const add = picked.filter((c) => !current.includes(c));
+        if (del.length) await run(sb.from("group_members").delete().eq("group_id", id).in("emp_code", del));
+        if (add.length) await run(sb.from("group_members").insert(add.map((e) => ({ group_id: id, emp_code: e }))));
+      }
+      close(); toast("已保存"); scheduleReload();
+    } }, "保存")]);
+}
+function openTaskEditor(t) {
+  const isNew = !t.id;
+  const groupSel = h("select", { id: "tgroup" });
+  for (const c of S.cats) { const og = h("optgroup", { label: c.name }); for (const g of S.groups.filter((x) => x.category_id === c.id && x.active)) og.append(h("option", { value: g.id, selected: g.id === t.group_id }, g.name)); groupSel.append(og); }
+  const title = h("input", { id: "ttitle", value: t.title || "", placeholder: "例如：黑网、洗喉、修水管" });
+  const date = h("input", { id: "tdate", type: "date", value: t.work_date || "" });
+  const count = h("input", { id: "tcount", type: "number", min: "1", value: t.headcount || 1 });
+  const note = h("input", { id: "tnote", value: t.note || "" });
+  const current = isNew ? [] : taskTeam(t).map((m) => m.emp);
+  const checks = workerChecks(current);
+  const body = h("div", { style: "display:flex;flex-direction:column;gap:12px" },
+    h("div", { class: "field" }, h("label", { for: "tgroup" }, "属于哪个小组"), groupSel),
+    h("div", { class: "field" }, h("label", { for: "ttitle" }, "工作名字"), title),
+    h("div", { class: "row" },
+      h("div", { class: "field", style: "flex:1" }, h("label", { for: "tdate" }, "日期（留空 = 待排）"), date),
+      h("div", { class: "field", style: "flex:1" }, h("label", { for: "tcount" }, "要几个人"), count)),
+    h("div", { class: "field" }, h("label", { for: "tnote" }, "备注"), note),
+    h("div", { class: "field" }, h("label", {}, "预选谁做（可以先不选）"), checks));
+  modal(isNew ? "新工作" : "改工作", body, (close) => [
+    !isNew ? h("button", { class: "btn danger", onclick: async () => { if (!confirm("删除工作「" + t.title + "」？")) return; await run(sb.from("tasks").delete().eq("id", t.id), "已删除"); close(); } }, "删除") : null,
+    h("button", { class: "btn primary", onclick: async () => {
+      const row = { group_id: +groupSel.value, title: title.value.trim(), work_date: date.value || null, headcount: Math.max(1, +count.value || 1), note: note.value.trim() || null };
+      if (!row.title) return toast("请写工作名字"); if (!row.group_id) return toast("请先加一个小组");
+      let id = t.id;
+      if (isNew) { const { data, error } = await sb.from("tasks").insert(row).select().single(); if (error) return toast("出错了：" + error.message); id = data.id; }
+      else await run(sb.from("tasks").update(row).eq("id", id));
+      const picked = [...checks.querySelectorAll("input:checked")].map((x) => x.value);
+      const del = current.filter((c) => !picked.includes(c)); const add = picked.filter((c) => !current.includes(c));
+      if (del.length) await run(sb.from("task_workers").delete().eq("task_id", id).in("emp_code", del));
+      if (add.length) await run(sb.from("task_workers").insert(add.map((e) => ({ task_id: id, emp_code: e }))));
+      close(); toast(row.work_date ? "已排到 " + prettyDate(row.work_date) : "已放进待排工作"); scheduleReload();
+    } }, "保存")]);
+}
+function openSettings() {
+  const cutoff = h("input", { id: "cut", type: "time", value: S.settings.absent_after || "07:30" });
+  const p1 = h("input", { id: "np1", type: "password", autocomplete: "new-password" });
+  const p2 = h("input", { id: "np2", type: "password", autocomplete: "new-password" });
+  modal("设置", h("div", { style: "display:flex;flex-direction:column;gap:12px" },
+    h("div", { class: "field" }, h("label", { for: "cut" }, "几点后还没打卡就变红色"), cutoff),
+    h("h3", { style: "margin:8px 0 0" }, "换密码（不换就留空）"),
+    h("div", { class: "field" }, h("label", { for: "np1" }, "新密码（至少 8 个字）"), p1),
+    h("div", { class: "field" }, h("label", { for: "np2" }, "再打一次新密码"), p2)),
+    (close) => h("button", { class: "btn primary", onclick: async () => {
+      await run(sb.from("settings").update({ value: cutoff.value }).eq("key", "absent_after"));
+      if (p1.value || p2.value) {
+        if (p1.value.length < 8) return toast("新密码至少 8 个字");
+        if (p1.value !== p2.value) return toast("两次密码不一样");
+        const { error } = await sb.auth.updateUser({ password: p1.value });
+        if (error) return toast("换密码失败：" + error.message);
+      }
+      close(); toast("已保存");
+    } }, "保存"));
+}
+
+// ---------- startup ----------
+let reloadTimer = null;
+function scheduleReload() { clearTimeout(reloadTimer); reloadTimer = setTimeout(loadAll, 400); }
+function subscribe() {
+  const ch = sb.channel("board");
+  for (const t of ["punches", "sync_status", "categories", "groups", "group_members", "day_plans", "day_plan_workers", "tasks", "task_workers", "no_fill", "workers"])
+    ch.on("postgres_changes", { event: "*", schema: "public", table: t }, scheduleReload);
+  ch.subscribe();
+}
+async function showApp() {
+  $("loginView").classList.add("hidden"); $("appView").classList.remove("hidden");
+  await loadAll(); subscribe();
+  setInterval(() => { renderSync(); renderStats(); if (S.tab && S.tab.startsWith("c")) renderMain(); }, 60000);
+  setInterval(loadAll, 5 * 60000);
+}
+$("loginBtn").addEventListener("click", async () => {
+  $("loginErr").textContent = "";
+  const { error } = await sb.auth.signInWithPassword({ email: BOARD_EMAIL, password: $("pw").value });
+  if (error) { $("loginErr").textContent = "密码不对"; return; }
+  showApp();
+});
+$("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });
+$("logoutBtn").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
+$("settingsBtn").addEventListener("click", openSettings);
+const setDate = (d) => { S.date = d; S.sel = null; loadAll(); };
+$("dateInput").addEventListener("change", (e) => e.target.value && setDate(e.target.value));
+$("prevDay").addEventListener("click", () => setDate(addDays(S.date, -1)));
+$("nextDay").addEventListener("click", () => setDate(addDays(S.date, 1)));
+$("todayBtn").addEventListener("click", () => setDate(todayStr()));
+(async () => {
+  const { data } = await sb.auth.getSession();
+  if (data && data.session) showApp(); else $("loginView").classList.remove("hidden");
+})();
+</script>
+</body>
+</html>
