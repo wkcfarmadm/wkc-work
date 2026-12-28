@@ -168,12 +168,15 @@ async function run(p, okMsg) {
 
 // ---------- state ----------
 const S = {
-  date: todayStr(), tab: null, sel: null,
+  date: todayStr(), followToday: true, tab: null, sel: null, lastLoad: 0,
   workers: new Map(), cats: [], groups: [], members: [], plans: [], planWorkers: [],
   tasks: [], taskWorkers: [], noFill: [], photoUrls: new Map(), punchesByDate: new Map(), settings: {}, sync: null,
 };
 
 async function loadAll() {
+  // if the board was showing "today" and the day has changed (e.g. after the PC slept overnight), move to the new today
+  if (S.followToday && S.date !== todayStr()) { S.date = todayStr(); S.sel = null; }
+  S.lastLoad = Date.now();
   const from = [S.date, todayStr()].sort()[0];
   const q = (t) => sb.from(t).select("*");
   const [w, c, g, gm, dp, dpw, t, tw, nf, st, sy] = await Promise.all([
@@ -718,17 +721,29 @@ function openSettings() {
 // ---------- startup ----------
 let reloadTimer = null;
 function scheduleReload() { clearTimeout(reloadTimer); reloadTimer = setTimeout(loadAll, 400); }
+let channel = null;
 function subscribe() {
-  const ch = sb.channel("board");
+  if (channel) { try { sb.removeChannel(channel); } catch (e) {} }
+  const ch = sb.channel("board-" + Date.now());
+  channel = ch;
   for (const t of ["punches", "sync_status", "categories", "groups", "group_members", "day_plans", "day_plan_workers", "tasks", "task_workers", "no_fill", "workers"])
     ch.on("postgres_changes", { event: "*", schema: "public", table: t }, scheduleReload);
-  ch.subscribe();
+  ch.subscribe((st) => { if (st === "CHANNEL_ERROR" || st === "TIMED_OUT" || st === "CLOSED") setTimeout(() => { if (channel === ch) subscribe(); }, 5000); });
 }
+// wake-up: reload everything and reconnect live updates
+function wakeUp() { loadAll(); subscribe(); }
 async function showApp() {
   $("loginView").classList.add("hidden"); $("appView").classList.remove("hidden");
   await loadAll(); subscribe();
-  setInterval(() => { renderSync(); renderStats(); if (S.tab && S.tab.startsWith("c")) renderMain(); }, 60000);
-  setInterval(loadAll, 5 * 60000);
+  // auto refresh every minute; if the timer was frozen (PC asleep) for over 2 minutes, treat it as a wake-up
+  let lastTick = Date.now();
+  setInterval(() => {
+    const gap = Date.now() - lastTick; lastTick = Date.now();
+    if (gap > 120000) wakeUp(); else loadAll();
+  }, 60000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - S.lastLoad > 15000) wakeUp(); });
+  window.addEventListener("online", wakeUp);
+  window.addEventListener("focus", () => { if (Date.now() - S.lastLoad > 30000) wakeUp(); });
 }
 $("loginBtn").addEventListener("click", async () => {
   $("loginErr").textContent = "";
@@ -739,7 +754,7 @@ $("loginBtn").addEventListener("click", async () => {
 $("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });
 $("logoutBtn").addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
 $("settingsBtn").addEventListener("click", openSettings);
-const setDate = (d) => { S.date = d; S.sel = null; loadAll(); };
+const setDate = (d) => { S.date = d; S.followToday = d === todayStr(); S.sel = null; loadAll(); };
 $("dateInput").addEventListener("change", (e) => e.target.value && setDate(e.target.value));
 $("prevDay").addEventListener("click", () => setDate(addDays(S.date, -1)));
 $("nextDay").addEventListener("click", () => setDate(addDays(S.date, 1)));
